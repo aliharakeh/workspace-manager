@@ -1,6 +1,7 @@
 //! Seeds a data folder (WM_DATA_DIR) through the daemon (auto-started via
 //! WM_DAEMON): a workspace with a colored-output app and a 50k-line flood app.
-//! `seed stop` calls `server.stop` instead.
+//! `seed stop` calls `server.stop` instead; `seed logo <workspace> <image>`
+//! sets a workspace's logo.
 
 use serde_json::{Value, json};
 use wm_rpc::{Client, Options};
@@ -15,6 +16,28 @@ async fn main() {
     let c = Client::dial(opts).await.expect("dial");
     if std::env::args().any(|a| a == "stop") {
         println!("{:?}", c.call_value("server.stop", &()).await);
+        return;
+    }
+    // `seed logo <workspace name> <image file>` sets a workspace's logo.
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("logo") {
+        use base64::Engine as _;
+        let (name, file) = (&args[2], &args[3]);
+        let list: Vec<Value> = c.call("workspaces.list", &()).await.unwrap();
+        let id = list
+            .iter()
+            .find(|w| w["name"] == *name)
+            .and_then(|w| w["id"].as_i64())
+            .expect("no such workspace");
+        let data = base64::engine::general_purpose::STANDARD.encode(std::fs::read(file).unwrap());
+        let r: Value = c
+            .call(
+                "workspaces.update",
+                &json!({"id": id, "body": {"logo_data": data}}),
+            )
+            .await
+            .unwrap();
+        println!("logo set: {}", r["logo_path"]);
         return;
     }
     let dir = wm_api::data_dir();

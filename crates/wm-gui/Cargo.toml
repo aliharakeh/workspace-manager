@@ -22,6 +22,9 @@ alacritty_terminal = "=0.26.0"
 # this gpui generation; `application()` picks it for the host OS.
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["font-kit"] }
 futures = "0.3"
+# Bundled Lucide icons (the same package gpui-component uses).
+gpui-kit-assets = "=0.11.0"
 
 [dev-dependencies]
+tempfile.workspace = true
 gpui = { package = "gpui-pre", version = "=0.3.14", features = ["test-support"] }

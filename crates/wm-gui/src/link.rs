@@ -8,6 +8,7 @@
 //! side drains. [`Link::call`] can be awaited from any executor, GPUI's
 //! included.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures::channel::mpsc;
@@ -15,8 +16,10 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tokio::runtime::Handle;
 use tokio::sync::watch;
-use wm_api::types::{LogEvent, StatusEvent};
-use wm_api::{DataChanged, EVENT_DATA_CHANGED, EVENT_RUNNER, Event, SubscribeInput};
+use wm_api::types::{BlueprintLogEvent, LogEvent, StatusEvent};
+use wm_api::{
+    DataChanged, EVENT_BLUEPRINT, EVENT_DATA_CHANGED, EVENT_RUNNER, Event, SubscribeInput,
+};
 use wm_rpc::{Client, Options};
 
 /// What the link tells the UI.
@@ -37,7 +40,9 @@ pub enum UiEvent {
     Log(LogEvent),
     Status(StatusEvent),
     DataChanged(DataChanged),
-    /// Anything else (blueprint events, ...); not used by the spike.
+    /// A blueprint run's log or failure prompt.
+    Blueprint(BlueprintLogEvent),
+    /// Anything else the UI does not know.
     Other(String),
 }
 
@@ -72,15 +77,32 @@ pub fn map_event(ev: Event) -> UiEvent {
             Ok(d) => UiEvent::DataChanged(d),
             Err(_) => UiEvent::Other(ev.kind),
         },
+        EVENT_BLUEPRINT => match serde_json::from_value::<BlueprintLogEvent>(ev.data) {
+            Ok(b) => UiEvent::Blueprint(b),
+            Err(_) => UiEvent::Other(ev.kind),
+        },
         _ => UiEvent::Other(ev.kind),
     }
 }
 
+/// A scripted daemon for tests: answers every call immediately.
+pub type FakeHandler =
+    dyn Fn(&str, serde_json::Value) -> anyhow::Result<serde_json::Value> + Send + Sync;
+
 /// Handle to the connection; cheap to clone.
 #[derive(Clone)]
 pub struct Link {
-    handle: Handle,
-    client: watch::Receiver<Option<Client>>,
+    inner: Inner,
+}
+
+#[derive(Clone)]
+enum Inner {
+    Live {
+        handle: Handle,
+        client: watch::Receiver<Option<Client>>,
+    },
+    /// Test double (see [`Link::fake`]).
+    Fake(Arc<FakeHandler>),
 }
 
 /// How long a call waits for the daemon to come up before failing.
@@ -107,11 +129,26 @@ impl Link {
         let handle = handle_rx.recv().expect("link runtime handle");
         (
             Link {
-                handle,
-                client: client_rx,
+                inner: Inner::Live {
+                    handle,
+                    client: client_rx,
+                },
             },
             ev_rx,
         )
+    }
+
+    /// A link that never touches a daemon: `handler` answers each call
+    /// synchronously. For tests of the stores and views.
+    pub fn fake(
+        handler: impl Fn(&str, serde_json::Value) -> anyhow::Result<serde_json::Value>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Link {
+        Link {
+            inner: Inner::Fake(Arc::new(handler)),
+        }
     }
 
     /// Calls a daemon method. Waits (up to 20 s) for a connection first, so a
@@ -121,8 +158,16 @@ impl Link {
         R: DeserializeOwned + Send + 'static,
         P: Serialize + Send + Sync + 'static,
     {
-        let mut rx = self.client.clone();
-        let task = self.handle.spawn(async move {
+        let (handle, client) = match &self.inner {
+            Inner::Live { handle, client } => (handle, client),
+            Inner::Fake(f) => {
+                let value = serde_json::to_value(&params)?;
+                let out = f(method, value)?;
+                return Ok(serde_json::from_value(out)?);
+            }
+        };
+        let mut rx = client.clone();
+        let task = handle.spawn(async move {
             let client = tokio::time::timeout(CALL_WAIT, async {
                 loop {
                     let current = rx.borrow().clone();
@@ -141,7 +186,7 @@ impl Link {
             client
                 .call::<R, P>(method, &params)
                 .await
-                .map_err(|e| anyhow::anyhow!("{method}: {e}"))
+                .map_err(anyhow::Error::from)
         });
         task.await
             .map_err(|e| anyhow::anyhow!("link task failed: {e}"))?
@@ -149,7 +194,10 @@ impl Link {
 
     /// Whether a connection is currently up.
     pub fn connected(&self) -> bool {
-        self.client.borrow().is_some()
+        match &self.inner {
+            Inner::Live { client, .. } => client.borrow().is_some(),
+            Inner::Fake(_) => true,
+        }
     }
 }
 
@@ -261,13 +309,24 @@ mod tests {
     }
 
     #[test]
-    fn unknown_events_are_other() {
+    fn blueprint_events_are_decoded_and_unknown_are_other() {
         let ev = Event {
             kind: "blueprintEvent".into(),
             app: 0,
+            data: json!({"runId":"r1","stream":"data","text":"","data":"aGk=","ts":2}),
+        };
+        match map_event(ev) {
+            UiEvent::Blueprint(b) => {
+                assert_eq!((b.run_id.as_str(), b.stream.as_str()), ("r1", "data"))
+            }
+            other => panic!("{other:?}"),
+        }
+        let ev = Event {
+            kind: "whatever".into(),
+            app: 0,
             data: json!({}),
         };
-        assert_eq!(map_event(ev), UiEvent::Other("blueprintEvent".into()));
+        assert_eq!(map_event(ev), UiEvent::Other("whatever".into()));
         assert!(matches!(
             map_event(runner(1, json!({"type":"weird"}))),
             UiEvent::Other(_)
