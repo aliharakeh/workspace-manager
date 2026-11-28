@@ -11,8 +11,10 @@ fn main() {
             }
         }
         "mcp" => {
-            eprintln!("workspace-manager mcp: not yet implemented");
-            std::process::exit(2);
+            if let Err(e) = wm_mcp::run() {
+                eprintln!("workspace-manager mcp: {e}");
+                std::process::exit(1);
+            }
         }
         _ => {
             eprintln!("workspace-manager: the desktop app is not yet implemented");

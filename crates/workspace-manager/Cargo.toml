@@ -9,4 +9,12 @@ path = "src/main.rs"
 
 [dependencies]
 wm-daemon = { path = "../wm-daemon" }
+wm-mcp = { path = "../wm-mcp" }
 anyhow = "1"
+
+[dev-dependencies]
+wm-api.workspace = true
+wm-rpc = { path = "../wm-rpc" }
+serde_json.workspace = true
+tokio.workspace = true
+tempfile.workspace = true
