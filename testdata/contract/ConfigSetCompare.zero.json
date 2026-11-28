@@ -1,0 +1,23 @@
+{
+  "left": {
+    "id": 0,
+    "app_id": 0,
+    "name": "",
+    "shared_set_id": null,
+    "shared_set_name": null,
+    "created_at": "",
+    "updated_at": ""
+  },
+  "right": {
+    "id": 0,
+    "app_id": 0,
+    "name": "",
+    "shared_set_id": null,
+    "shared_set_name": null,
+    "created_at": "",
+    "updated_at": ""
+  },
+  "env": [],
+  "templates": [],
+  "commands": []
+}

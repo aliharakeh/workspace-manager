@@ -1,0 +1,26 @@
+{
+  "configName": "Dev",
+  "detectReady": true,
+  "type": "status",
+  "sessionId": "s1",
+  "appId": 7,
+  "kind": "dev",
+  "worktree": "C:\\code\\api-wt",
+  "configSetId": 11,
+  "running": true,
+  "processes": [
+    {
+      "commandId": 1,
+      "label": "web",
+      "command": "bun run dev",
+      "status": "running",
+      "exitCode": 0,
+      "pid": 4242,
+      "urls": [
+        "http://localhost:5173"
+      ]
+    }
+  ],
+  "error": "oops",
+  "ts": 1700000000
+}

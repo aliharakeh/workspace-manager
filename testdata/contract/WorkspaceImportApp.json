@@ -1,0 +1,12 @@
+{
+  "key": "app1",
+  "name": "api",
+  "folder": "C:\\code\\api",
+  "folder_missing": true,
+  "config_sets": 1,
+  "env_vars": 2,
+  "templates": 3,
+  "commands": 4,
+  "empty_env_vars": 5,
+  "empty_templates": 6
+}

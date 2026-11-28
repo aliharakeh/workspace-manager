@@ -1,0 +1,65 @@
+{
+  "key": "app1",
+  "name": "api",
+  "path": "api",
+  "absolute": true,
+  "active_config_set": "default",
+  "config_sets": [
+    {
+      "env_provider": {
+        "command": "node gen.js",
+        "directory": "scripts",
+        "timeout": 30
+      },
+      "name": "default",
+      "env_vars": [
+        {
+          "key": "K",
+          "value": "v",
+          "private": true,
+          "options": [
+            {
+              "label": "local",
+              "value": "http://localhost"
+            },
+            {
+              "label": "prod",
+              "value": "https://x.io"
+            }
+          ],
+          "selected": "local",
+          "redacted": true
+        }
+      ],
+      "templates": [
+        {
+          "file_path": ".env",
+          "content": "x",
+          "private": true,
+          "redacted": true
+        }
+      ],
+      "commands": {
+        "dev": {
+          "name": "Dev",
+          "detect_ready": true,
+          "mode": "parallel",
+          "commands": [
+            {
+              "label": "web",
+              "command": "bun run dev"
+            }
+          ]
+        }
+      },
+      "shared_set": "shared",
+      "shared_keys": [
+        "URL"
+      ]
+    }
+  ],
+  "worktree_links": [
+    "node_modules"
+  ],
+  "exclude_from_start_all": true
+}

@@ -1,0 +1,35 @@
+{
+  "is_repo": true,
+  "worktrees": [
+    {
+      "path": "C:\\code\\api",
+      "head": "abc123",
+      "branch": "main",
+      "detached": true,
+      "bare": true,
+      "locked": true,
+      "prunable": true,
+      "main": true,
+      "current": true,
+      "shared_links": [
+        ".env"
+      ]
+    }
+  ],
+  "branches": [
+    "main"
+  ],
+  "local_branches": [
+    {
+      "name": "main",
+      "head": "abc123",
+      "subject": "init",
+      "upstream": "origin/main",
+      "gone": true,
+      "ahead": 1,
+      "behind": 2,
+      "worktree": "C:\\code\\api",
+      "date": 1700000000
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "id": 0,
+  "app_id": 0,
+  "name": "",
+  "shared_set_id": null,
+  "shared_set_name": null,
+  "created_at": "",
+  "updated_at": "",
+  "run_configs": [],
+  "env_vars": [],
+  "templates": [],
+  "dev_config": null,
+  "prod_config": null,
+  "build_config": null,
+  "setup_config": null
+}

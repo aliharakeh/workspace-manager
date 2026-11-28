@@ -1,0 +1,12 @@
+{
+  "name": "bp",
+  "description": "d",
+  "sample_name": "sample",
+  "create_folder": true,
+  "commands": [
+    {
+      "label": "init",
+      "command": "git init"
+    }
+  ]
+}

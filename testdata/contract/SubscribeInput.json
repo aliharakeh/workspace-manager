@@ -1,0 +1,9 @@
+{
+  "types": [
+    "runnerEvent",
+    "dataChanged"
+  ],
+  "apps": [
+    7
+  ]
+}

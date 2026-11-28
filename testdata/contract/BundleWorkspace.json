@@ -1,0 +1,34 @@
+{
+  "name": "Main",
+  "icon": "data:image/png;base64,AAAA",
+  "color": "#112233",
+  "shared_sets": [
+    {
+      "env_provider": {
+        "command": "node gen.js",
+        "directory": "scripts",
+        "timeout": 30
+      },
+      "name": "shared",
+      "vars": [
+        {
+          "key": "K",
+          "value": "v",
+          "private": true,
+          "options": [
+            {
+              "label": "local",
+              "value": "http://localhost"
+            },
+            {
+              "label": "prod",
+              "value": "https://x.io"
+            }
+          ],
+          "selected": "local",
+          "redacted": true
+        }
+      ]
+    }
+  ]
+}

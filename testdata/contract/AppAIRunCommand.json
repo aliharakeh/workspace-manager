@@ -1,0 +1,4 @@
+{
+  "label": "web",
+  "command": "bun run dev"
+}

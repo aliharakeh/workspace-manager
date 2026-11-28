@@ -1,0 +1,11 @@
+{
+  "type": "dataChanged",
+  "appId": 7,
+  "data": {
+    "entity": "app",
+    "ids": [
+      7,
+      8
+    ]
+  }
+}

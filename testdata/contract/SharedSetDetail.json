@@ -1,0 +1,37 @@
+{
+  "id": 3,
+  "workspace_id": 2,
+  "name": "shared",
+  "created_at": "2026-01-02T03:04:05Z",
+  "updated_at": "2026-01-03T03:04:05Z",
+  "vars": [
+    {
+      "id": 9,
+      "set_id": 3,
+      "key": "URL",
+      "value": "v",
+      "private": true,
+      "options": [
+        {
+          "label": "local",
+          "value": "http://localhost"
+        },
+        {
+          "label": "prod",
+          "value": "https://x.io"
+        }
+      ],
+      "selected": "local",
+      "used_by": [
+        {
+          "app_id": 7,
+          "app_name": "api",
+          "config_set_id": 11,
+          "config_set_name": "default"
+        }
+      ],
+      "created_at": "2026-01-02T03:04:05Z",
+      "updated_at": "2026-01-03T03:04:05Z"
+    }
+  ]
+}

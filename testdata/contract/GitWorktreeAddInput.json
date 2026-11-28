@@ -1,0 +1,10 @@
+{
+  "path": "C:\\code\\wt",
+  "branch": "feat",
+  "new_branch": true,
+  "base": "main",
+  "link_shared": true,
+  "links": [
+    ".env"
+  ]
+}

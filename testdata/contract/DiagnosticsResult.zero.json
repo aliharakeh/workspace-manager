@@ -1,0 +1,15 @@
+{
+  "appId": 0,
+  "sessionId": "",
+  "configSetId": 0,
+  "kind": "",
+  "items": [],
+  "errorGroups": 0,
+  "warningGroups": 0,
+  "occurrences": 0,
+  "nextCursor": 0,
+  "hasMore": false,
+  "dropped": 0,
+  "inputTruncated": false,
+  "detection": ""
+}

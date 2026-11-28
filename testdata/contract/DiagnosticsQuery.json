@@ -1,0 +1,9 @@
+{
+  "appID": 7,
+  "sessionId": "s1",
+  "commandId": 2,
+  "severity": "error",
+  "cursor": 3,
+  "limit": 50,
+  "id": 4
+}

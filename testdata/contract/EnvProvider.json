@@ -1,0 +1,5 @@
+{
+  "command": "node gen.js",
+  "directory": "scripts",
+  "timeout": 30
+}

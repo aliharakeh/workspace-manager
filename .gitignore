@@ -11,3 +11,4 @@ wails-dev.log
 build/windows/installer/MicrosoftEdgeWebview2Setup.exe
 
 *.vsix
+/target

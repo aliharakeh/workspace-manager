@@ -1,0 +1,33 @@
+{
+  "appId": 7,
+  "sessionId": "s1",
+  "configSetId": 11,
+  "kind": "dev",
+  "items": [
+    {
+      "id": 1,
+      "commandId": 2,
+      "severity": "error",
+      "source": "tsc",
+      "message": "boom",
+      "file": "a.ts",
+      "line": 3,
+      "column": 4,
+      "count": 5,
+      "firstSeen": 6,
+      "lastSeen": 7,
+      "revision": 8,
+      "context": "ctx",
+      "contextTruncated": true
+    }
+  ],
+  "errorGroups": 1,
+  "warningGroups": 2,
+  "occurrences": 3,
+  "nextCursor": 4,
+  "hasMore": true,
+  "dropped": 5,
+  "inputTruncated": true,
+  "persistenceError": "disk",
+  "detection": "on"
+}

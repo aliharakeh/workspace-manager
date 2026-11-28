@@ -84,12 +84,10 @@ crates/
 | Diff view | `@git-diff-view/react` | parse `git diff` output, render with `gpui-component` list/highlight | |
 | Syntax highlighting (template editor) | prismjs | `gpui-component` code editor (tree-sitter) | No tree-sitter Handlebars grammar ships by default; fall back to the target file's language or plain text. |
 
-### Licensing note
+### Licensing
 
-`gpui` is Apache-2.0. Most of Zed's other crates (`terminal`, `terminal_view`,
-`editor`, `ui`) are GPL-3.0; **do not copy code from them** unless the project
-is willing to become GPL. `alacritty_terminal`, `gpui-component` and
-`portable-pty` are permissively licensed.
+Licensing is not a constraint: Zed's GPL crates (`terminal`, `terminal_view`,
+`ui`, `editor`) may be used or adapted where that is faster than writing our own.
 
 ### GPUI sourcing
 
@@ -256,8 +254,8 @@ migrate pins/collapse state once, see `lib/pins-migration.ts`).
   `blueprints.sendInput`), bracketed paste, mouse selection, copy, search
   (replaces `addon-search`), clickable URLs (replaces `addon-web-links`),
   fit-to-size → resize RPC.
-- Write this from scratch against `alacritty_terminal`'s API; Zed's
-  `terminal_view` is GPL (see licensing).
+- Adapt Zed's `terminal` / `terminal_view` element code where practical
+  (licensing is not a constraint), otherwise write it against `alacritty_terminal`.
 
 ### Phase 5 — Cutover
 

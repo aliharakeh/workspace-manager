@@ -1,0 +1,9 @@
+{
+  "mode": "parallel",
+  "commands": [
+    {
+      "label": "web",
+      "command": "bun run dev"
+    }
+  ]
+}

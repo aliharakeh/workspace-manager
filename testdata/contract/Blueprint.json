@@ -1,0 +1,15 @@
+{
+  "id": 1,
+  "name": "bp",
+  "description": "d",
+  "sample_name": "sample",
+  "create_folder": true,
+  "commands": [
+    {
+      "label": "init",
+      "command": "git init"
+    }
+  ],
+  "created_at": "2026-01-02T03:04:05Z",
+  "updated_at": "2026-01-03T03:04:05Z"
+}

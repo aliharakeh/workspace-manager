@@ -1,0 +1,8 @@
+{
+  "name": "n",
+  "base_folder": "C:\\code",
+  "folders": {
+    "app1": "C:\\code\\api"
+  },
+  "dry_run": true
+}

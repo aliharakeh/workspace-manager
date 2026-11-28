@@ -1,0 +1,17 @@
+{
+  "key": "K",
+  "value": "v",
+  "private": true,
+  "options": [
+    {
+      "label": "local",
+      "value": "http://localhost"
+    },
+    {
+      "label": "prod",
+      "value": "https://x.io"
+    }
+  ],
+  "selected": "local",
+  "redacted": true
+}

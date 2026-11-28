@@ -1,0 +1,6 @@
+{
+  "version": "1.2.3",
+  "startedAt": 1700000000,
+  "dataDir": "C:\\data",
+  "socket": "C:\\data\\wmd.sock"
+}

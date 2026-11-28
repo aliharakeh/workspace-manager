@@ -1,0 +1,15 @@
+{
+  "name": "Dev",
+  "kind": "dev",
+  "left_mode": "parallel",
+  "right_mode": "sequential",
+  "status": "different",
+  "commands": [
+    {
+      "label": "web",
+      "status": "changed",
+      "left": "a",
+      "right": "b"
+    }
+  ]
+}

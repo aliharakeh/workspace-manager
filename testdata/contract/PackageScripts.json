@@ -1,0 +1,11 @@
+{
+  "has_package_json": true,
+  "package_manager": "bun",
+  "scripts": [
+    {
+      "name": "dev",
+      "script": "vite",
+      "command": "bun run dev"
+    }
+  ]
+}

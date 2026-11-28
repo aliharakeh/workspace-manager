@@ -1,0 +1,11 @@
+{
+  "upsert": [
+    {
+      "key": "k",
+      "value": "v"
+    }
+  ],
+  "delete": [
+    "old"
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "commandId": 1,
+  "label": "web",
+  "command": "bun run dev",
+  "status": "running",
+  "exitCode": 0,
+  "pid": 4242,
+  "urls": [
+    "http://localhost:5173"
+  ]
+}

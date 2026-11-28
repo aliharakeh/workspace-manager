@@ -1,0 +1,16 @@
+{
+  "id": 1,
+  "commandId": 2,
+  "severity": "error",
+  "source": "tsc",
+  "message": "boom",
+  "file": "a.ts",
+  "line": 3,
+  "column": 4,
+  "count": 5,
+  "firstSeen": 6,
+  "lastSeen": 7,
+  "revision": 8,
+  "context": "ctx",
+  "contextTruncated": true
+}

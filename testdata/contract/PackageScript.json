@@ -1,0 +1,5 @@
+{
+  "name": "dev",
+  "script": "vite",
+  "command": "bun run dev"
+}

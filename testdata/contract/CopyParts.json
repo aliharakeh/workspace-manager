@@ -1,0 +1,13 @@
+{
+  "run_configs": [
+    "dev"
+  ],
+  "env": true,
+  "templates": [
+    "a"
+  ],
+  "dev": true,
+  "prod": true,
+  "build": true,
+  "setup": true
+}

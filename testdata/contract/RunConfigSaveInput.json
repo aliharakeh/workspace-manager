@@ -1,0 +1,11 @@
+{
+  "name": "Dev",
+  "detect_ready": true,
+  "mode": "parallel",
+  "commands": [
+    {
+      "label": "web",
+      "command": "bun run dev"
+    }
+  ]
+}

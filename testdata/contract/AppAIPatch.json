@@ -1,0 +1,47 @@
+{
+  "message": "m",
+  "env": {
+    "upsert": [
+      {
+        "key": "k",
+        "value": "v"
+      }
+    ],
+    "delete": [
+      "old"
+    ]
+  },
+  "templates": [
+    {
+      "file_path": ".env",
+      "content": "x"
+    }
+  ],
+  "dev": {
+    "mode": "parallel",
+    "commands": [
+      {
+        "label": "web",
+        "command": "bun run dev"
+      }
+    ]
+  },
+  "prod": {
+    "mode": "parallel",
+    "commands": [
+      {
+        "label": "web",
+        "command": "bun run dev"
+      }
+    ]
+  },
+  "build": {
+    "mode": "parallel",
+    "commands": [
+      {
+        "label": "web",
+        "command": "bun run dev"
+      }
+    ]
+  }
+}

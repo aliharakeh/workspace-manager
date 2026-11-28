@@ -1,0 +1,11 @@
+{
+  "name": "main",
+  "head": "abc123",
+  "subject": "init",
+  "upstream": "origin/main",
+  "gone": true,
+  "ahead": 1,
+  "behind": 2,
+  "worktree": "C:\\code\\api",
+  "date": 1700000000
+}

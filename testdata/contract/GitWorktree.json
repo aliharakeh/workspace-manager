@@ -1,0 +1,14 @@
+{
+  "path": "C:\\code\\api",
+  "head": "abc123",
+  "branch": "main",
+  "detached": true,
+  "bare": true,
+  "locked": true,
+  "prunable": true,
+  "main": true,
+  "current": true,
+  "shared_links": [
+    ".env"
+  ]
+}
