@@ -162,6 +162,10 @@ pub enum TerminalEvent {
     Resized { cols: u16, rows: u16 },
 }
 
+/// Emitted by an interactive pane for each keystroke or paste: the bytes to
+/// send to the program (see [`crate::term_input`]).
+pub struct TerminalInput(pub String);
+
 #[derive(Clone, Copy, Default)]
 struct Geometry {
     bounds: Bounds<Pixels>,
@@ -176,9 +180,13 @@ pub struct TerminalView {
     geometry: Geometry,
     scroll_px: Pixels,
     selecting: bool,
+    /// Keystrokes become [`TerminalInput`] events (a blueprint run); the
+    /// default pane is read-only.
+    pub interactive: bool,
 }
 
 impl EventEmitter<TerminalEvent> for TerminalView {}
+impl EventEmitter<TerminalInput> for TerminalView {}
 
 impl Focusable for TerminalView {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
@@ -195,6 +203,7 @@ impl TerminalView {
             geometry: Geometry::default(),
             scroll_px: px(0.),
             selecting: false,
+            interactive: false,
         }
     }
 
@@ -288,8 +297,50 @@ impl TerminalView {
 
     fn on_key_down(&mut self, e: &KeyDownEvent, _w: &mut Window, cx: &mut Context<Self>) {
         let m = e.keystroke.modifiers;
+        if self.interactive {
+            self.interactive_key(e, cx);
+            return;
+        }
         if m.secondary(cx) && e.keystroke.key == "c" {
             self.copy(cx);
+        }
+    }
+
+    /// A keystroke of an interactive pane: copy, paste, or bytes for the program.
+    fn interactive_key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
+        use crate::term_input::{Mods, encode, paste};
+        let k = &e.keystroke;
+        let m = k.modifiers;
+        let key = k.key.as_str();
+        if m.secondary(cx) && key == "c" && self.state.selected_text().is_some() {
+            self.copy(cx);
+            return;
+        }
+        let is_paste = (m.secondary(cx) && key == "v") || (m.shift && key == "insert");
+        if is_paste {
+            if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                let bracketed = self
+                    .state
+                    .term
+                    .mode()
+                    .contains(TermMode::BRACKETED_PASTE);
+                self.state.scroll_to_bottom();
+                cx.emit(TerminalInput(paste(&text, bracketed)));
+                cx.notify();
+            }
+            return;
+        }
+        let mods = Mods {
+            control: m.control,
+            alt: m.alt,
+            shift: m.shift,
+            platform: m.platform,
+        };
+        if let Some(bytes) = encode(key, k.key_char.as_deref(), mods) {
+            self.state.scroll_to_bottom();
+            self.state.clear_selection();
+            cx.emit(TerminalInput(bytes));
+            cx.notify();
         }
     }
 

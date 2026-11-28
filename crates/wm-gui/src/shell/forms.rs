@@ -80,10 +80,13 @@ pub fn open(
             }
             true
         }
-        DialogKind::ExportWorkspace
-        | DialogKind::ImportWorkspace
-        | DialogKind::NewAppFromBlueprint
-        | DialogKind::SharedConfig => false,
+        DialogKind::NewAppFromBlueprint => match workspace_id {
+            Some(ws) => crate::panels::blueprints::run_dialog::open(stores, ws, window, cx),
+            None => false,
+        },
+        DialogKind::ExportWorkspace | DialogKind::ImportWorkspace | DialogKind::SharedConfig => {
+            false
+        }
     }
 }
 

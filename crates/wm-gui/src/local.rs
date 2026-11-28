@@ -35,6 +35,9 @@ pub struct LocalState {
     pub run_config: BTreeMap<i64, String>,
     /// The sidebar is folded to its icon rail (`SidebarTrigger`).
     pub sidebar_collapsed: bool,
+    /// The parent folder last used by "New app from blueprint"
+    /// (`blueprint-parent-path`).
+    pub blueprint_parent: String,
 }
 
 /// Where the state file lives.
@@ -127,6 +130,13 @@ impl LocalStore {
     pub fn set_sidebar_collapsed(&mut self, collapsed: bool) {
         if self.state.sidebar_collapsed != collapsed {
             self.state.sidebar_collapsed = collapsed;
+            self.save();
+        }
+    }
+
+    pub fn set_blueprint_parent(&mut self, path: &str) {
+        if self.state.blueprint_parent != path {
+            self.state.blueprint_parent = path.to_string();
             self.save();
         }
     }
