@@ -30,6 +30,7 @@ pub mod shell;
 pub mod shortcuts;
 pub mod state;
 pub mod term;
+pub mod term_input;
 pub mod terminal_view;
 pub mod ui;
 

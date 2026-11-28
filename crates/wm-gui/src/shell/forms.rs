@@ -84,9 +84,11 @@ pub fn open(
             Some(ws) => crate::panels::config_sets::shared_config::open_shared_config(stores, ws, window, cx),
             None => false,
         },
-        DialogKind::ExportWorkspace
-        | DialogKind::ImportWorkspace
-        | DialogKind::NewAppFromBlueprint => false,
+        DialogKind::NewAppFromBlueprint => match workspace_id {
+            Some(ws) => crate::panels::blueprints::run_dialog::open(stores, ws, window, cx),
+            None => false,
+        },
+        DialogKind::ExportWorkspace | DialogKind::ImportWorkspace => false,
     }
 }
 
