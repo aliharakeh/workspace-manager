@@ -62,7 +62,7 @@ pub fn badge(text: &'static str, cx: &App) -> impl IntoElement {
         .rounded(px(6.))
         .bg(theme.muted)
         .text_color(theme.muted_foreground)
-        .text_size(px(10.))
+        .text_size(px(11.5))
         .font_medium()
         .child(text)
 }

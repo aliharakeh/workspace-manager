@@ -20,8 +20,9 @@ use crate::terminal_view::Palette;
 pub const RADIUS: usize = 10;
 /// `--radius-xl` (1.4 x radius), used by dialogs and cards.
 pub const RADIUS_LG: usize = 14;
-/// Base font size: the components use Tailwind's `text-sm`.
-pub const FONT_SIZE: f32 = 14.0;
+/// Base font size (the rem): 16px, the web default. Text, icons and
+/// rem-based spacing scale with it.
+pub const FONT_SIZE: f32 = 16.0;
 
 pub const LIGHT_NAME: &str = "Workspace Manager Light";
 pub const DARK_NAME: &str = "Workspace Manager Dark";

@@ -291,10 +291,10 @@ fn block_view(block: &Block, ctx: &mut Ctx) -> AnyElement {
         Block::Paragraph(spans) => inline_view(spans, ctx, None),
         Block::Heading { level, spans } => {
             let size = match level {
-                1 => px(20.),
-                2 => px(17.),
-                3 => px(15.),
-                _ => px(14.),
+                1 => px(23.),
+                2 => px(19.5),
+                3 => px(17.),
+                _ => px(16.),
             };
             div()
                 .text_size(size)
