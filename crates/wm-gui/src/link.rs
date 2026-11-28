@@ -1,0 +1,276 @@
+//! `Link`: the GUI's connection to the daemon (port of `gui/link.go`).
+//!
+//! A dedicated thread runs a small tokio runtime that owns one
+//! [`wm_rpc::Client`] of kind `gui`. It dials (starting the daemon on demand;
+//! `WM_DAEMON` overrides the executable), subscribes to every event, and after
+//! a lost connection dials again and resubscribes. Daemon events and
+//! connection changes are forwarded as [`LinkEvent`]s over a channel the GPUI
+//! side drains. [`Link::call`] can be awaited from any executor, GPUI's
+//! included.
+
+use std::time::Duration;
+
+use futures::channel::mpsc;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use tokio::runtime::Handle;
+use tokio::sync::watch;
+use wm_api::types::{LogEvent, StatusEvent};
+use wm_api::{DataChanged, EVENT_DATA_CHANGED, EVENT_RUNNER, Event, SubscribeInput};
+use wm_rpc::{Client, Options};
+
+/// What the link tells the UI.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LinkEvent {
+    /// Connected (or reconnected): the UI must reload its lists and any open
+    /// terminal.
+    Connected,
+    /// The connection was lost; the link keeps redialing.
+    Disconnected,
+    /// A pushed daemon event.
+    Daemon(UiEvent),
+}
+
+/// A daemon event the UI cares about, decoded.
+#[derive(Debug, Clone, PartialEq)]
+pub enum UiEvent {
+    Log(LogEvent),
+    Status(StatusEvent),
+    DataChanged(DataChanged),
+    /// Anything else (blueprint events, ...); not used by the spike.
+    Other(String),
+}
+
+/// Decodes a pushed [`Event`] (`runnerEvent` carries `{type: "log"|"status"}`).
+pub fn map_event(ev: Event) -> UiEvent {
+    match ev.kind.as_str() {
+        EVENT_RUNNER => {
+            let tag = ev.data.get("type").and_then(|t| t.as_str()).unwrap_or("");
+            match tag {
+                "log" => match serde_json::from_value::<LogEvent>(ev.data) {
+                    Ok(mut l) => {
+                        if l.app_id == 0 {
+                            l.app_id = ev.app;
+                        }
+                        UiEvent::Log(l)
+                    }
+                    Err(_) => UiEvent::Other(ev.kind),
+                },
+                "status" => match serde_json::from_value::<StatusEvent>(ev.data) {
+                    Ok(mut s) => {
+                        if s.app_id == 0 {
+                            s.app_id = ev.app;
+                        }
+                        UiEvent::Status(s)
+                    }
+                    Err(_) => UiEvent::Other(ev.kind),
+                },
+                _ => UiEvent::Other(ev.kind),
+            }
+        }
+        EVENT_DATA_CHANGED => match serde_json::from_value::<DataChanged>(ev.data) {
+            Ok(d) => UiEvent::DataChanged(d),
+            Err(_) => UiEvent::Other(ev.kind),
+        },
+        _ => UiEvent::Other(ev.kind),
+    }
+}
+
+/// Handle to the connection; cheap to clone.
+#[derive(Clone)]
+pub struct Link {
+    handle: Handle,
+    client: watch::Receiver<Option<Client>>,
+}
+
+/// How long a call waits for the daemon to come up before failing.
+const CALL_WAIT: Duration = Duration::from_secs(20);
+
+impl Link {
+    /// Starts the background runtime and the connect loop.
+    pub fn start() -> (Link, mpsc::UnboundedReceiver<LinkEvent>) {
+        let (ev_tx, ev_rx) = mpsc::unbounded();
+        let (client_tx, client_rx) = watch::channel(None);
+        let (handle_tx, handle_rx) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("wm-link".into())
+            .spawn(move || {
+                let rt = tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(2)
+                    .enable_all()
+                    .build()
+                    .expect("tokio runtime");
+                let _ = handle_tx.send(rt.handle().clone());
+                rt.block_on(supervise(ev_tx, client_tx));
+            })
+            .expect("spawn link thread");
+        let handle = handle_rx.recv().expect("link runtime handle");
+        (
+            Link {
+                handle,
+                client: client_rx,
+            },
+            ev_rx,
+        )
+    }
+
+    /// Calls a daemon method. Waits (up to 20 s) for a connection first, so a
+    /// call made while the daemon is starting does not fail needlessly.
+    pub async fn call<R, P>(&self, method: &'static str, params: P) -> anyhow::Result<R>
+    where
+        R: DeserializeOwned + Send + 'static,
+        P: Serialize + Send + Sync + 'static,
+    {
+        let mut rx = self.client.clone();
+        let task = self.handle.spawn(async move {
+            let client = tokio::time::timeout(CALL_WAIT, async {
+                loop {
+                    let current = rx.borrow().clone();
+                    if let Some(c) = current {
+                        return Some(c);
+                    }
+                    if rx.changed().await.is_err() {
+                        return None;
+                    }
+                }
+            })
+            .await
+            .ok()
+            .flatten()
+            .ok_or_else(|| anyhow::anyhow!("not connected to the daemon"))?;
+            client
+                .call::<R, P>(method, &params)
+                .await
+                .map_err(|e| anyhow::anyhow!("{method}: {e}"))
+        });
+        task.await
+            .map_err(|e| anyhow::anyhow!("link task failed: {e}"))?
+    }
+
+    /// Whether a connection is currently up.
+    pub fn connected(&self) -> bool {
+        self.client.borrow().is_some()
+    }
+}
+
+async fn supervise(
+    ev_tx: mpsc::UnboundedSender<LinkEvent>,
+    client_tx: watch::Sender<Option<Client>>,
+) {
+    let mut delay = Duration::from_millis(250);
+    loop {
+        if ev_tx.is_closed() {
+            return;
+        }
+        let opts = Options {
+            kind: wm_api::CLIENT_GUI.to_string(),
+            name: "wm-gui".into(),
+            version: wm_api::VERSION.to_string(),
+            start: Some(wm_rpc::start_daemon()),
+            ..Default::default()
+        };
+        let client = match Client::dial(opts).await {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::warn!("dialing the daemon: {e}");
+                tokio::time::sleep(delay).await;
+                delay = (delay * 2).min(Duration::from_secs(5));
+                continue;
+            }
+        };
+        let mut sub = match client.subscribe(&SubscribeInput::default()).await {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::warn!("subscribing: {e}");
+                client.close();
+                tokio::time::sleep(delay).await;
+                continue;
+            }
+        };
+        delay = Duration::from_millis(250);
+        let _ = client_tx.send(Some(client));
+        if ev_tx.unbounded_send(LinkEvent::Connected).is_err() {
+            return;
+        }
+        while let Some(ev) = sub.recv().await {
+            if ev_tx
+                .unbounded_send(LinkEvent::Daemon(map_event(ev)))
+                .is_err()
+            {
+                return;
+            }
+        }
+        let _ = client_tx.send(None);
+        if ev_tx.unbounded_send(LinkEvent::Disconnected).is_err() {
+            return;
+        }
+        tokio::time::sleep(delay).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn runner(app: i64, data: serde_json::Value) -> Event {
+        Event {
+            kind: EVENT_RUNNER.into(),
+            app,
+            data,
+        }
+    }
+
+    #[test]
+    fn maps_log_event() {
+        let ev = runner(
+            7,
+            json!({"type":"log","commandId":3,"offset":10,"data":"aGk=","ts":1}),
+        );
+        match map_event(ev) {
+            UiEvent::Log(l) => {
+                assert_eq!(l.app_id, 7, "app id falls back to the envelope");
+                assert_eq!((l.command_id, l.offset, l.data.as_str()), (3, 10, "aGk="));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn maps_status_and_data_changed() {
+        let st = runner(
+            2,
+            json!({"type":"status","sessionId":"s1","appId":2,"running":true,"processes":null}),
+        );
+        match map_event(st) {
+            UiEvent::Status(s) => assert!(s.running && s.session_id == "s1"),
+            other => panic!("{other:?}"),
+        }
+        let dc = Event {
+            kind: EVENT_DATA_CHANGED.into(),
+            app: 0,
+            data: json!({"entity":"app","ids":null}),
+        };
+        assert_eq!(
+            map_event(dc),
+            UiEvent::DataChanged(DataChanged {
+                entity: "app".into(),
+                ids: vec![]
+            })
+        );
+    }
+
+    #[test]
+    fn unknown_events_are_other() {
+        let ev = Event {
+            kind: "blueprintEvent".into(),
+            app: 0,
+            data: json!({}),
+        };
+        assert_eq!(map_event(ev), UiEvent::Other("blueprintEvent".into()));
+        assert!(matches!(
+            map_event(runner(1, json!({"type":"weird"}))),
+            UiEvent::Other(_)
+        ));
+    }
+}

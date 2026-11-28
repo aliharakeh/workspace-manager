@@ -1,0 +1,27 @@
+[package]
+name = "wm-gui"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+wm-api.workspace = true
+wm-rpc = { path = "../wm-rpc" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+base64.workspace = true
+anyhow = "1"
+# GPUI is pre-1.0. gpui-component 0.11.0 pins `gpui-pre =0.3.14` (a snapshot of
+# zed@f126950) and imports it as `gpui`; use the very same package so there is
+# one gpui in the graph. The crates.io `gpui` 0.2.2 is a year old.
+gpui = { package = "gpui-pre", version = "=0.3.14" }
+gpui-component = "=0.11.0"
+alacritty_terminal = "=0.26.0"
+# The platform backend (windowing, DirectX on Windows) is a separate crate in
+# this gpui generation; `application()` picks it for the host OS.
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["font-kit"] }
+futures = "0.3"
+
+[dev-dependencies]
+gpui = { package = "gpui-pre", version = "=0.3.14", features = ["test-support"] }

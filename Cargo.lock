@@ -8585,6 +8585,7 @@ dependencies = [
  "tokio",
  "wm-api",
  "wm-daemon",
+ "wm-gui",
  "wm-mcp",
  "wm-rpc",
 ]

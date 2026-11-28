@@ -10,6 +10,7 @@ path = "src/main.rs"
 [dependencies]
 wm-daemon = { path = "../wm-daemon" }
 wm-mcp = { path = "../wm-mcp" }
+wm-gui = { path = "../wm-gui" }
 anyhow = "1"
 
 [dev-dependencies]
