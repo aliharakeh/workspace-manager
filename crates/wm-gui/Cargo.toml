@@ -6,6 +6,8 @@ version.workspace = true
 [dependencies]
 wm-api.workspace = true
 wm-rpc = { path = "../wm-rpc" }
+wm-git = { path = "../wm-git" }
+jiff = "1"
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

@@ -8564,6 +8564,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "wm-git"
+version = "0.1.0"
+dependencies = [
+ "dunce",
+ "same-file",
+ "tempfile",
+ "wm-api",
+ "wm-native",
+]
+
+[[package]]
 name = "wm-gui"
 version = "0.1.0"
 dependencies = [
@@ -8575,12 +8586,14 @@ dependencies = [
  "gpui-kit-assets",
  "gpui-pre",
  "gpui-pre-platform",
+ "jiff",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
  "tracing",
  "wm-api",
+ "wm-git",
  "wm-rpc",
 ]
 

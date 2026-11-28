@@ -31,6 +31,11 @@ use wm_api::types as t;
 
 use crate::link::Link;
 
+mod git;
+pub use git::{Git, install_announcer as install_git_announcer};
+#[cfg(test)]
+pub(crate) use git::ANNOUNCER_TEST_LOCK;
+
 /// A failed call. `kind` is the daemon's error kind (`Failed` for transport
 /// problems); `message` is what a toast shows.
 #[derive(Debug, Clone, PartialEq)]
@@ -837,133 +842,7 @@ impl Runner {
     }
 }
 
-// ---------------------------------------------------------------------------
-// git (GUI process only in the Go app)
-
-/// Git and worktrees run in the GUI process in the Go app (`gui/git`). Until
-/// Phase 4 ports them to `wm-git`, every operation here fails with an
-/// `unavailable` error. Only the two shared-path calls go to the daemon.
-///
-/// TODO(Phase 4, row 8): replace the stubs with the `wm-git` calls.
-pub struct Git(Api);
-
-fn git_unavailable<T>() -> Result<T> {
-    Err(ApiError::unavailable(
-        "Git is not available yet in the Rust app (Phase 4, row 8: wm-git)",
-    ))
-}
-
-impl Git {
-    pub async fn info(&self, _app_id: i64) -> Result<t::GitInfo> {
-        git_unavailable()
-    }
-    pub async fn fetch_all(&self, _app_id: i64) -> Result<t::GitOutput> {
-        git_unavailable()
-    }
-    /// Creates a local branch at `base` (empty: HEAD) without checking it out.
-    pub async fn branch_create(
-        &self,
-        _app_id: i64,
-        _name: &str,
-        _base: &str,
-    ) -> Result<t::OkResult> {
-        git_unavailable()
-    }
-    pub async fn branch_checkout(&self, _app_id: i64, _name: &str) -> Result<t::OkResult> {
-        git_unavailable()
-    }
-    pub async fn branch_pull(&self, _app_id: i64, _name: &str) -> Result<t::GitPullResult> {
-        git_unavailable()
-    }
-    pub async fn branch_push(
-        &self,
-        _app_id: i64,
-        _name: &str,
-        _force: bool,
-    ) -> Result<t::GitOutput> {
-        git_unavailable()
-    }
-    pub async fn branch_rename(&self, _app_id: i64, _old: &str, _new: &str) -> Result<t::OkResult> {
-        git_unavailable()
-    }
-    pub async fn branch_delete(
-        &self,
-        _app_id: i64,
-        _name: &str,
-        _force: bool,
-    ) -> Result<t::OkResult> {
-        git_unavailable()
-    }
-    pub async fn file_open_in_editor(
-        &self,
-        _app_id: i64,
-        _file: &str,
-        _editor: &str,
-    ) -> Result<t::OkResult> {
-        git_unavailable()
-    }
-    pub async fn worktree_add(
-        &self,
-        _app_id: i64,
-        _body: &t::GitWorktreeAddInput,
-    ) -> Result<t::GitWorktreeAddResult> {
-        git_unavailable()
-    }
-    pub async fn worktree_remove(
-        &self,
-        _app_id: i64,
-        _path: &str,
-        _force: bool,
-    ) -> Result<t::OkResult> {
-        git_unavailable()
-    }
-    pub async fn worktree_prune(&self, _app_id: i64) -> Result<t::GitOutput> {
-        git_unavailable()
-    }
-    pub async fn worktree_open_folder(&self, _app_id: i64, _path: &str) -> Result<t::OkResult> {
-        git_unavailable()
-    }
-    pub async fn worktree_open_in_editor(
-        &self,
-        _app_id: i64,
-        _path: &str,
-        _editor: &str,
-    ) -> Result<t::OkResult> {
-        git_unavailable()
-    }
-    pub async fn worktree_start(
-        &self,
-        _app_id: i64,
-        _path: &str,
-        _kind: &str,
-        _config_set_id: i64,
-    ) -> Result<t::StatusEvent> {
-        git_unavailable()
-    }
-    pub async fn worktree_links(
-        &self,
-        _app_id: i64,
-        _path: &str,
-        _create: bool,
-    ) -> Result<Vec<t::WorktreeLinkState>> {
-        git_unavailable()
-    }
-    /// The app's shared worktree paths (a daemon call, `worktreeLinks.get`).
-    pub async fn links_get(&self, app_id: i64) -> Result<Vec<String>> {
-        self.0
-            .call(m::WORKTREE_LINKS_GET, json!({"appID": app_id}))
-            .await
-    }
-    /// Replaces the app's shared worktree paths; returns them cleaned up.
-    pub async fn links_save(&self, app_id: i64, paths: &[String]) -> Result<Vec<String>> {
-        self.0
-            .call(
-                m::WORKTREE_LINKS_SAVE,
-                json!({"appID": app_id, "paths": paths}),
-            )
-            .await
-    }
-}
+// git: see api/git.rs (the wm-git crate runs it in this process)
 
 // ---------------------------------------------------------------------------
 // ports, ready URL patterns, settings
@@ -1390,11 +1269,9 @@ mod tests {
     }
 
     #[test]
-    fn git_is_unavailable_but_link_paths_reach_the_daemon() {
+    fn git_link_paths_reach_the_daemon() {
         let (api, calls) = recording(json!(["a"]));
         futures::executor::block_on(async {
-            let err = api.git().info(1).await.unwrap_err();
-            assert_eq!(err.kind, Kind::Unavailable);
             assert_eq!(api.git().links_get(1).await.unwrap(), vec!["a".to_string()]);
         });
         assert_eq!(calls.lock().unwrap().len(), 1);

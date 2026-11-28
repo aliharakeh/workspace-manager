@@ -40,6 +40,36 @@ async fn main() {
         println!("logo set: {}", r["logo_path"]);
         return;
     }
+    // `seed app <workspace name> <app name> <project path>` adds one app (for
+    // example one whose project is a git repository).
+    if args.get(1).map(String::as_str) == Some("app") {
+        let (ws_name, name, path) = (&args[2], &args[3], &args[4]);
+        let list: Vec<Value> = c.call("workspaces.list", &()).await.unwrap();
+        let id = list
+            .iter()
+            .find(|w| w["name"] == *ws_name)
+            .and_then(|w| w["id"].as_i64())
+            .expect("no such workspace");
+        let app: Value = c
+            .call(
+                "apps.create",
+                &json!({"workspaceID": id, "body": {"name": name, "project_path": path}}),
+            )
+            .await
+            .unwrap();
+        let app_id = app["id"].as_i64().unwrap();
+        let _: Value = c
+            .call(
+                "runConfig.save",
+                &json!({"appID": app_id, "configSetID": 0, "kind": "dev",
+                        "body": {"name": "dev", "detect_ready": false,
+                                 "commands": [{"label": name, "command": "cmd /c echo hello from a worktree"}]}}),
+            )
+            .await
+            .unwrap();
+        println!("app {app_id} {name}");
+        return;
+    }
     let dir = wm_api::data_dir();
     let flood = dir.join("flood.txt");
     let mut text = String::new();
