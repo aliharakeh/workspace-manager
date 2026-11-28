@@ -13,3 +13,5 @@ build/windows/installer/MicrosoftEdgeWebview2Setup.exe
 *.vsix
 /target
 /.claude/worktrees/
+
+build/bin-rust/

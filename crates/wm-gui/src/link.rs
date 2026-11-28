@@ -201,11 +201,20 @@ impl Link {
     }
 }
 
+/// Whether a daemon reporting `version` is another build than this GUI.
+fn is_stale(version: &str) -> bool {
+    !version.is_empty() && version != wm_api::VERSION
+}
+
 async fn supervise(
     ev_tx: mpsc::UnboundedSender<LinkEvent>,
     client_tx: watch::Sender<Option<Client>>,
 ) {
     let mut delay = Duration::from_millis(250);
+    // A daemon of another build is stopped once; the next dial starts this
+    // executable's daemon. Never in a loop: a `WM_DAEMON` override may
+    // legitimately report another version.
+    let mut stopped_stale = false;
     loop {
         if ev_tx.is_closed() {
             return;
@@ -226,6 +235,20 @@ async fn supervise(
                 continue;
             }
         };
+        if !stopped_stale && is_stale(&client.info().version) {
+            stopped_stale = true;
+            tracing::info!(
+                "daemon version {:?} differs from {:?}: stopping it",
+                client.info().version,
+                wm_api::VERSION
+            );
+            let _: Result<serde_json::Value, _> = client
+                .call(wm_api::methods::STOP, &serde_json::json!({}))
+                .await;
+            client.close();
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            continue;
+        }
         let mut sub = match client.subscribe(&SubscribeInput::default()).await {
             Ok(s) => s,
             Err(e) => {
@@ -267,6 +290,13 @@ mod tests {
             app,
             data,
         }
+    }
+
+    #[test]
+    fn stale_daemon_detection() {
+        assert!(!is_stale(wm_api::VERSION));
+        assert!(!is_stale(""));
+        assert!(is_stale("0.0.0-other"));
     }
 
     #[test]

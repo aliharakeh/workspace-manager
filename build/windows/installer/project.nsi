@@ -7,15 +7,8 @@ Unicode true
 ## If they are defined here, "wails_tools.nsh" will not touch them. This allows to use this project.nsi manually
 ## from outside of Wails for debugging and development of the installer.
 ##
-## For development first make a wails nsis build to populate the "wails_tools.nsh":
-## > wails3 task package
-## Then you can call makensis on this file with specifying the path to your binary:
-## For a AMD64 only installer:
-## > makensis -DARG_WAILS_AMD64_BINARY=..\..\bin\app.exe
-## For a ARM64 only installer:
-## > makensis -DARG_WAILS_ARM64_BINARY=..\..\bin\app.exe
-## For a installer with both architectures:
-## > makensis -DARG_WAILS_AMD64_BINARY=..\..\bin\app-amd64.exe -DARG_WAILS_ARM64_BINARY=..\..\bin\app-arm64.exe
+## Build the executable first (`./build.ps1`), then, from this folder:
+## > makensis -DARG_WAILS_AMD64_BINARY=..\..\bin\workspace-manager.exe project.nsi
 ####
 ## The following information is taken from the ProjectInfo file, but they can be overwritten here.
 ####
@@ -90,7 +83,6 @@ FunctionEnd
 Section
     !insertmacro wails.setShellContext
 
-    !insertmacro wails.webview2runtime
 
     SetOutPath $INSTDIR
 
@@ -110,7 +102,6 @@ Section "uninstall"
 
     nsExec::Exec 'taskkill /F /IM ${PRODUCT_EXECUTABLE}' # Stop all modes before removing the executable
 
-    RMDir /r "$AppData\${PRODUCT_EXECUTABLE}" # Remove the WebView2 DataPath
 
     RMDir /r $INSTDIR
 

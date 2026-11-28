@@ -4,7 +4,7 @@ An MCP server over stdio that lets any coding agent drive workspace-manager:
 list workspaces and apps, read and edit config, run apps, scaffold from
 blueprints. Git, worktrees, settings and the AI are GUI-only and not exposed to agents.
 
-Run `workspace-manager mcp`. It talks to the background daemon through `shared/client` and starts the daemon on
+Run `workspace-manager mcp`. It talks to the background daemon through the daemon client (`wm-rpc`) and starts the daemon on
 demand, so there is nothing to run by hand. It identifies as an `agent` client:
 AI methods stay unavailable and values with `private` stay private,
 exactly as for any external agent.
@@ -49,17 +49,20 @@ renamable or made public.
 
 ## Build
 
-For source changes, `tools.go` holds the registry and schema builders;
-`tools_<domain>.go` holds each tool's schema and handler. See the
-[architecture map](../docs/architecture.md) for the surrounding layers.
+For source changes, `src/tools/mod.rs` holds the registry and schema builders;
+`src/tools/<domain>.rs` holds each tool's schema and handler.
+`tests/fixtures/tools_list.json` pins the `tools/list` reply. See the
+[architecture map](../../docs/architecture.md).
 
 From the repo root:
 
 ```bash
-wails3 build
+cargo build --release -p workspace-manager   # or .\build.ps1
 ```
 
-`.\build.ps1` produces `build/bin/workspace-manager.exe`. It provides GUI, MCP and daemon modes; MCP starts the same executable in `daemon` mode on demand.
+The result is `workspace-manager.exe` (GUI, MCP and daemon modes); MCP starts the
+same executable in `daemon` mode on demand. The Windows release is a GUI-subsystem
+executable; `mcp` works over the pipes the client provides.
 
 ## Configure a client
 

@@ -1,17 +1,22 @@
-# Build directory
+# Build assets
 
-`wails3 build` uses the root Taskfile to generate bindings, build the frontend,
-build wmd and the desktop app, and embed Windows resources. Output goes to
-`build/bin`. `build.ps1` also builds wm-mcp.
+The app is a Rust workspace; `./build.ps1` runs `cargo build --release` and
+copies `workspace-manager.exe` (GUI, `mcp` and `daemon` modes in one binary) to
+`build/bin` (or `-OutDir <dir>`).
 
-`config.yml` holds v3 application metadata and development watcher settings.
-The Windows resource JSON, manifest, NSIS helpers, and macOS plists are concrete
-v3 assets. Keep their metadata in sync when changing the application version.
-The icons in `windows/` and `appicon.png` remain the app's existing icons.
-
-On Windows, `wails3 task package` builds the app, wmd and wm-mcp and creates an
-NSIS installer in `build/bin`; it requires `makensis` on PATH. The installer
-includes all three executables. It downloads the WebView2 bootstrapper as needed.
-
-Use `wails3 task dev` for the Vite development server on port 5174 and automatic
-Go rebuilds. Quitting the GUI leaves the daemon and active app runs alive.
+- `windows/icon.ico` and `windows/info.json` are
+  compiled into the executable by `crates/workspace-manager/build.rs`
+  (icon and version info strings; the numeric version is the Cargo
+  version). The manifest (per-monitor DPI, common controls) is embedded by gpui.
+- `windows/installer/project.nsi` builds the NSIS installer from the release
+  executable. It needs `makensis` on PATH:
+  `makensis -DARG_WAILS_AMD64_BINARY=..\..\bin\workspace-manager.exe project.nsi`
+  (the `ARG_WAILS_*` names and `wails_tools.nsh` come from the old template and
+  are kept as they are; no WebView2 is needed any more).
+- `darwin/Info.plist` is the macOS bundle metadata. There is no bundling script
+  yet: build with `cargo build --release`, then create
+  `Workspace Manager.app/Contents/{MacOS,Resources}`, copy the binary and
+  `appicon.png`-derived `.icns`, and place `Info.plist` next to them.
+  (`cargo-bundle` can do this with the same assets.) Linux: `cargo build --release`
+  and run the binary.
+- `icon.ico`, `appicon.png`: the application icons.
