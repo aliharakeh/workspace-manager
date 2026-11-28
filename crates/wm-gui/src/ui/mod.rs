@@ -58,3 +58,11 @@ pub mod prelude {
         kbd_row, pill, section_title, status_dot, tab_strip, text_input, tooltip_text, v_flex,
     };
 }
+
+mod accordion;
+mod confirm_details;
+pub use accordion::{accordion_item, badge};
+pub use confirm_details::confirm_with_details;
+
+// Multi-line editing: the code editor and the plain textarea.
+pub use gpui_component::input::{Editor, EditorState, Textarea, TextareaState};

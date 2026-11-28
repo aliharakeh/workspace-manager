@@ -16,7 +16,7 @@ anyhow = "1"
 # zed@f126950) and imports it as `gpui`; use the very same package so there is
 # one gpui in the graph. The crates.io `gpui` 0.2.2 is a year old.
 gpui = { package = "gpui-pre", version = "=0.3.14" }
-gpui-component = "=0.11.0"
+gpui-component = { version = "=0.11.0", features = ["syntect"] }
 alacritty_terminal = "=0.26.0"
 # The platform backend (windowing, DirectX on Windows) is a separate crate in
 # this gpui generation; `application()` picks it for the host OS.
