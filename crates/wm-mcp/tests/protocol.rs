@@ -50,7 +50,7 @@ async fn initialize_ping_and_probes() {
         "not json",
     ])
     .await;
-    let server_info = json!({"name": "workspace-manager", "version": "dev"});
+    let server_info = json!({"name": "workspace-manager", "version": wm_api::VERSION});
     assert_eq!(
         got,
         vec![
