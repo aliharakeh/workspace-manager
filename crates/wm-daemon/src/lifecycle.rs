@@ -151,7 +151,7 @@ impl Daemon {
             logger: log.map(Mutex::new),
             stop,
             idle_exit: Mutex::new(idle),
-            idle_tick: Duration::from_secs(30),
+            idle_tick: Duration::from_secs(30).min((idle / 4).max(Duration::from_millis(50))),
         }))
     }
 
@@ -378,7 +378,7 @@ pub fn run() -> anyhow::Result<()> {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
-    rt.block_on(async {
+    let res = rt.block_on(async {
         let d = Daemon::new(db, Some(log)).map_err(anyhow::Error::msg)?;
         let cancel = CancellationToken::new();
         let c = cancel.clone();
@@ -386,7 +386,51 @@ pub fn run() -> anyhow::Result<()> {
             let _ = tokio::signal::ctrl_c().await;
             c.cancel();
         });
-        d.run(cancel).await?;
-        Ok(())
-    })
+        let socket = d.socket_path();
+        let endpoint = d.endpoint_path();
+        let res = d.run(cancel).await;
+        // The listeners remove their files when dropped; this covers a run
+        // that failed before or while they were set up.
+        let _ = std::fs::remove_file(&socket);
+        let _ = std::fs::remove_file(&endpoint);
+        res.map_err(anyhow::Error::from)
+    });
+    shutdown_runtime(rt);
+    res
+}
+
+/// How long a stopping daemon waits for in-flight blocking work.
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(1);
+
+/// Dropping a tokio runtime blocks until every `spawn_blocking` task has
+/// returned, so one stuck task (a handler waiting on the database or a
+/// subprocess, say) would keep a stopped daemon alive forever. Everything the
+/// daemon owns is already cleaned up when this runs, so it waits a short grace
+/// period and lets `main` return: threads that are still blocked (the Windows
+/// AF_UNIX bridge threads, runner threads) die with the process.
+pub(crate) fn shutdown_runtime(rt: tokio::runtime::Runtime) {
+    rt.shutdown_timeout(SHUTDOWN_GRACE);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shutdown_does_not_wait_for_stuck_blocking_tasks() {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        rt.block_on(async {
+            tokio::task::spawn_blocking(move || {
+                let _ = rx.recv();
+            });
+        });
+        let start = Instant::now();
+        shutdown_runtime(rt);
+        assert!(start.elapsed() < SHUTDOWN_GRACE + Duration::from_secs(2));
+        drop(tx);
+    }
 }
