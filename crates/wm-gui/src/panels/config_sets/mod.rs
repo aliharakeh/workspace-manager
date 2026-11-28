@@ -1,13 +1,32 @@
-//! Config set switcher shown under the app's name (and its compare, copy-from, shared-config dialogs).
+//! Config sets: the switcher shown under the app's name and its dialogs (new,
+//! rename, copy into, compare), the link-to-shared dialog, the workspace's
+//! shared config dialog and the compact picker of the workspace page.
 //!
-//! STATUS: not yet ported (Phase 4, row 5).
-//! React sources: frontend/components/config-set-switcher.tsx, config-set-picker.tsx, config-set-compare-dialog.tsx, config-sets/*, link-shared-dialog.tsx, shared-config-dialog.tsx.
+//! Ported from `config-set-switcher.tsx`, `config-set-picker.tsx`,
+//! `config-set-compare-dialog.tsx`, `config-sets/*`, `link-shared-dialog.tsx`
+//! and `shared-config-dialog.tsx`.
 //!
-//! Use `api.config_sets()`, `api.shared_sets()`; after `activate` upsert the returned app into `AppStore` so the route follows the active set. The workspace's shared config dialog listens to `AppStoreEvent::SharedChanged`.
+//! Entry points for other panels: [`link_shared::open_link_shared`] (the Env
+//! panel's "link shared variables" button), [`shared_config::open_shared_config`]
+//! (the workspace page, via `DialogKind::SharedConfig`) and
+//! [`picker::ConfigSetPicker`] (a workspace app row).
 
-use super::{NotPorted, PanelCtx, PanelDef, Placement};
+pub mod compare;
+pub mod link_shared;
+pub mod parts_picker;
+pub mod pick;
+pub mod picker;
+pub mod selection;
+pub mod set_dialogs;
+pub mod shared_config;
+pub mod switcher;
+
+#[cfg(test)]
+mod tests;
+
+use super::{PanelCtx, PanelDef, Placement};
 use crate::ui::IconName;
-use gpui::{AnyView, App, Window};
+use gpui::{AnyView, App, AppContext as _, Window};
 
 pub static PANEL: PanelDef = PanelDef {
     id: "config_sets",
@@ -17,12 +36,8 @@ pub static PANEL: PanelDef = PanelDef {
     build,
 };
 
-fn build(_ctx: &PanelCtx, _window: &mut Window, cx: &mut App) -> AnyView {
-    NotPorted::inline_view(
-        "Config sets",
-        IconName::Layers,
-        "frontend/components/config-set-switcher.tsx, config-set-picker.tsx, config-set-compare-dialog.tsx, config-sets/*, link-shared-dialog.tsx, shared-config-dialog.tsx",
-        "row 5",
-        cx,
-    )
+fn build(ctx: &PanelCtx, _window: &mut Window, cx: &mut App) -> AnyView {
+    let ctx = ctx.clone();
+    cx.new(|cx| switcher::ConfigSetSwitcher::new(&ctx, cx))
+        .into()
 }
