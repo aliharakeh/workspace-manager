@@ -101,6 +101,9 @@ pub struct WorkspaceDetail {
     busy: Option<&'static str>,
     saving_color: bool,
     saving_logo: bool,
+    /// "Start one after another" of the Options menu (not remembered, like
+    /// the web app's component state).
+    sequential: std::rc::Rc<std::cell::Cell<bool>>,
     _subs: Vec<Subscription>,
 }
 
@@ -117,6 +120,7 @@ impl WorkspaceDetail {
             busy: None,
             saving_color: false,
             saving_logo: false,
+            sequential: Default::default(),
             _subs: subs,
         }
     }
@@ -125,12 +129,13 @@ impl WorkspaceDetail {
         self.busy = Some(if start { "start" } else { "stop" });
         cx.notify();
         let stores = self.stores.clone();
+        let sequential = self.sequential.get();
         cx.spawn(async move |this, cx| {
             let result = if start {
                 stores
                     .api
                     .runner()
-                    .start_workspace(workspace_id, &[], false)
+                    .start_workspace(workspace_id, &[], sequential)
                     .await
             } else {
                 stores.api.runner().stop_workspace(workspace_id, &[]).await
@@ -753,6 +758,11 @@ impl Render for WorkspaceDetail {
                                     }),
                                 )
                             })
+                            .child(super::run_options::options_button(
+                                self.stores.clone(),
+                                apps.clone(),
+                                self.sequential.clone(),
+                            ))
                             .child(shared_button)
                             .child(self.color_picker(&ws, true, cx)),
                     ),

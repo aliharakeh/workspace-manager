@@ -15,6 +15,7 @@
 
 pub mod dialogs;
 pub mod inputs;
+pub mod fonts;
 pub mod theme;
 mod widgets;
 
@@ -32,6 +33,7 @@ pub use gpui_kit_assets::IconName;
 // Controls.
 pub use gpui_component::button::{Button, ButtonVariants};
 pub use gpui_component::checkbox::Checkbox;
+pub use gpui_component::radio::Radio;
 pub use gpui_component::input::{Input, InputEvent, InputState, MoveDown, MoveUp};
 pub use gpui_component::input::{Textarea, TextareaState};
 pub use gpui_component::select::{Select, SelectEvent, SelectState};
@@ -69,4 +71,4 @@ pub use accordion::{accordion_item, badge};
 pub use confirm_details::confirm_with_details;
 
 // Multi-line editing: the code editor and the plain textarea.
-pub use gpui_component::input::{Editor, EditorState, Textarea, TextareaState};
+pub use gpui_component::input::{Editor, EditorState};

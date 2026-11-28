@@ -22,6 +22,7 @@
 pub mod api;
 pub mod app_state;
 pub mod link;
+pub mod logo;
 pub mod local;
 pub mod panels;
 pub mod route;
@@ -32,6 +33,7 @@ pub mod state;
 pub mod term;
 pub mod term_input;
 pub mod terminal_view;
+pub mod transfer;
 pub mod ui;
 
 use gpui::{AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
@@ -47,6 +49,7 @@ pub fn run() {
         .with_assets(ui::Assets)
         .run(move |cx| {
             gpui_component::init(cx);
+            ui::fonts::install(cx);
             ui::theme::install(cx);
             shortcuts::Keymap::bind_fixed(cx);
             shell::register_global_actions(cx);

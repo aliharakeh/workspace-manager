@@ -1051,35 +1051,23 @@ async fn pick_paths(
     }
 }
 
-/// Largest logo file the GUI sends (the daemon accepts 1 MB, `MAX_LOGO`).
-const MAX_LOGO_BYTES: u64 = 1024 * 1024;
+/// Largest logo file the GUI reads before scaling it.
+const MAX_LOGO_BYTES: u64 = 32 * 1024 * 1024;
 
 /// A logo chosen with a file picker, as a data URL the daemon takes in
-/// `logo_data`. The web app scaled any image to 128x128 in a canvas; without an
-/// image codec here the file is sent as is, so it must be a PNG, JPEG or GIF of
-/// at most 1 MB. `None` means the user cancelled.
+/// `logo_data`. Like the web app's canvas, the image is scaled to fit 128x128
+/// and sent as a PNG (`crate::logo`). `None` means the user cancelled.
 pub async fn pick_logo(cx: &mut AsyncApp) -> Result<Option<String>> {
-    use base64::Engine as _;
     let Some(path) = pick_paths(cx, false, true, "Choose a logo image").await? else {
         return Ok(None);
     };
-    let fail = |m: &str| ApiError::new(Kind::Invalid, m.to_string());
     let meta = std::fs::metadata(&path).map_err(|e| ApiError::new(Kind::Failed, e.to_string()))?;
     if meta.len() > MAX_LOGO_BYTES {
-        return Err(fail("Choose an image of 1 MB or less"));
+        return Err(ApiError::new(Kind::Invalid, "That image is too large"));
     }
     let bytes = std::fs::read(&path).map_err(|e| ApiError::new(Kind::Failed, e.to_string()))?;
-    let mime = if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
-        "image/png"
-    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
-        "image/jpeg"
-    } else if bytes.starts_with(b"GIF8") {
-        "image/gif"
-    } else {
-        return Err(fail("Choose a PNG, JPEG or GIF image"));
-    };
-    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
-    Ok(Some(format!("data:{mime};base64,{data}")))
+    let data = crate::logo::logo_data_url(&bytes).map_err(|m| ApiError::new(Kind::Invalid, m))?;
+    Ok(Some(data))
 }
 
 /// `WorkspaceExportToFile`: exports the bundle, asks where to save it and

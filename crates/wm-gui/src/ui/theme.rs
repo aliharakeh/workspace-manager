@@ -7,9 +7,8 @@
 //! against the stylesheet. Colors go into the theme as hex strings
 //! (`#rrggbbaa`).
 //!
-//! Fonts: the web app uses Geist Variable. GPUI cannot load a variable font
-//! from the system, so the UI uses the platform UI font and the terminal
-//! keeps Consolas; bundling Geist (static instances) is a follow-up.
+//! Fonts: the web app uses Geist Variable; the UI uses the bundled static
+//! Geist instances (`ui::fonts`) and the terminal keeps its monospace font.
 
 use gpui::{App, Hsla, Window, WindowAppearance, hsla};
 use gpui_component::{Theme, ThemeMode, ThemeRegistry};
@@ -243,6 +242,7 @@ fn theme_config(dark: bool) -> serde_json::Value {
         "name": if dark { DARK_NAME } else { LIGHT_NAME },
         "mode": if dark { "dark" } else { "light" },
         "font.size": FONT_SIZE,
+        "font.family": super::fonts::FAMILY,
         "radius": RADIUS,
         "radius.lg": RADIUS_LG,
         "shadow": false,
