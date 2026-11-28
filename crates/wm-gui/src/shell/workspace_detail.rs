@@ -12,6 +12,7 @@ use wm_api::types::{self as t, App as AppRow, Workspace, WorkspaceRunResult};
 use super::open_buttons::{OpenEditorButton, OpenFolderButton};
 use super::status::{app_state_badge, workspace_logo};
 use crate::app_state::{AppVisualState, ready_urls, visual_state_of};
+use crate::panels::run::script_buttons::AppScriptButtonsView;
 use crate::route::AppTab;
 use crate::run_controls::{RunControls, RunVariant};
 use crate::state::{DialogKind, ShellRequest, Stores, array_move};
@@ -468,13 +469,21 @@ impl WorkspaceDetail {
                     .gap_2()
                     .border_t_1()
                     .border_color(theme.border)
-                    .child(crate::panels::config_sets::picker::ConfigSetPickerView::new(
-                        stores.clone(),
-                        app_id,
-                    ))
                     .child(
-                        RunControls::new(format!("card-run-{app_id}"), app_id)
-                            .variant(RunVariant::Icon),
+                        crate::panels::config_sets::picker::ConfigSetPickerView::new(
+                            stores.clone(),
+                            app_id,
+                        ),
+                    )
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_1()
+                            .child(AppScriptButtonsView::new(stores.clone(), app_id))
+                            .child(
+                                RunControls::new(format!("card-run-{app_id}"), app_id)
+                                    .variant(RunVariant::Icon),
+                            ),
                     ),
             )
     }

@@ -14,6 +14,8 @@ use wm_api::types::{
     EnvVarCreateInput, EnvVarUpdateInput, SharedEnvVar, SharedSet, SharedSetDetail,
 };
 
+use crate::panels::env_vars::options_dialog;
+use crate::panels::env_vars::provider::EnvProviderEditor;
 use super::pick::{Choice, pick_button};
 use super::set_dialogs::description;
 use crate::state::{AppStoreEvent, Stores};
@@ -186,6 +188,19 @@ impl SharedVarRow {
         .detach();
     }
 
+    fn open_options(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let parent = self.parent.clone();
+        options_dialog::open_shared(
+            self.stores.clone(),
+            &self.item,
+            move |_, _, cx| {
+                let _ = parent.update(cx, |p, cx| p.load(None, true, cx));
+            },
+            window,
+            cx,
+        );
+    }
+
     fn save(&mut self, cx: &mut Context<Self>) {
         let key = input_value(&self.key, cx).trim().to_string();
         if key.is_empty() {
@@ -282,6 +297,17 @@ impl Render for SharedVarRow {
                         ),
                     )
                     .child(
+                        Button::new(("shared-options", id))
+                            .ghost()
+                            .small()
+                            .icon(IconName::ListChecks)
+                            .tooltip("Pick the value from a list of options")
+                            .disabled(busy)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_options(window, cx)
+                            })),
+                    )
+                    .child(
                         Button::new(("shared-save", id))
                             .ghost()
                             .small()
@@ -325,6 +351,8 @@ pub struct SharedConfigDialog {
     new_key: Entity<InputState>,
     new_value: Entity<InputState>,
     rows: HashMap<i64, Entity<SharedVarRow>>,
+    /// The script editor of the selected set.
+    provider: Option<(i64, Entity<EnvProviderEditor>)>,
     seq: u64,
     _subs: Vec<Subscription>,
 }
@@ -415,6 +443,7 @@ impl SharedConfigDialog {
             new_key,
             new_value,
             rows: HashMap::new(),
+            provider: None,
             seq: 0,
             _subs: subs,
         };
@@ -845,6 +874,13 @@ impl Render for SharedConfigDialog {
             self.rows.retain(|id, _| vars.iter().any(|v| v.id == *id));
             let rows: Vec<Entity<SharedVarRow>> =
                 vars.iter().map(|v| self.row_view(v, window, cx)).collect();
+            let set_id = selected.as_ref().map(|s| s.id).unwrap_or_default();
+            if self.provider.as_ref().map(|p| p.0) != Some(set_id) {
+                let stores = self.stores.clone();
+                let editor = cx.new(|cx| EnvProviderEditor::new(stores, true, set_id, cx));
+                self.provider = Some((set_id, editor));
+            }
+            let provider = self.provider.as_ref().map(|p| p.1.clone());
             v_flex()
                 .gap_3()
                 .child(
@@ -873,6 +909,7 @@ impl Render for SharedConfigDialog {
                                 ),
                         ),
                 )
+                .children(provider)
                 .child(if self.detail.as_ref().is_some_and(|d| d.vars.is_empty()) {
                     div()
                         .text_sm()

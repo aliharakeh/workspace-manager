@@ -14,8 +14,8 @@
 //! `use crate::ui::prelude::*;` brings in everything a panel typically needs.
 
 pub mod dialogs;
-pub mod inputs;
 pub mod fonts;
+pub mod inputs;
 pub mod theme;
 mod widgets;
 
@@ -31,14 +31,14 @@ pub use gpui_kit_assets::Assets as DefaultAssets;
 pub use gpui_kit_assets::IconName;
 
 // Controls.
+pub use gpui_component::IndexPath;
 pub use gpui_component::button::{Button, ButtonVariants};
 pub use gpui_component::checkbox::Checkbox;
-pub use gpui_component::radio::Radio;
 pub use gpui_component::input::{Input, InputEvent, InputState, MoveDown, MoveUp};
 pub use gpui_component::input::{Textarea, TextareaState};
-pub use gpui_component::select::{Select, SelectEvent, SelectState};
-pub use gpui_component::IndexPath;
+pub use gpui_component::radio::Radio;
 pub use gpui_component::searchable_list::SearchableListItem;
+pub use gpui_component::select::{Select, SelectEvent, SelectState};
 pub use gpui_component::switch::Switch;
 
 // Overlays and menus.

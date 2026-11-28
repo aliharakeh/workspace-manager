@@ -80,6 +80,7 @@ pub fn toast(window: &mut Window, cx: &mut App, notice: &Notice) {
     let note = match notice.level {
         Level::Error => Notification::error(notice.message.clone()),
         Level::Success => Notification::success(notice.message.clone()),
+        Level::Warning => Notification::warning(notice.message.clone()),
         Level::Info => Notification::info(notice.message.clone()),
     };
     window.push_notification(note, cx);

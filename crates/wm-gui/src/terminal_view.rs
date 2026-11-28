@@ -18,7 +18,7 @@ use gpui::{
     Styled, TextRun, UnderlineStyle, Window, canvas, div, fill, point, px, rgb, size,
 };
 
-use crate::term::TermState;
+use crate::term::{TermEvent, TermState};
 
 pub const FONT_FAMILY: &str = "Consolas";
 pub const FONT_SIZE: f32 = 13.0;
@@ -38,62 +38,64 @@ fn hex(v: u32) -> Hsla {
 }
 
 impl Palette {
+    /// The `DARK` theme of `terminal.tsx`.
     pub fn dark() -> Self {
         Self {
-            fg: hex(0xcccccc),
-            bg: hex(0x1e1e1e),
-            cursor: hex(0xaeafad),
+            fg: hex(0xd4d4d8),
+            bg: hex(0x0b0b0d),
+            cursor: hex(0xd4d4d8),
             selection: Hsla {
-                a: 0.35,
-                ..hex(0x4b8bf5)
+                a: 0.45,
+                ..hex(0x71717a)
             },
             ansi: [
-                hex(0x000000),
-                hex(0xcd3131),
-                hex(0x0dbc79),
-                hex(0xe5e510),
-                hex(0x2472c8),
-                hex(0xbc3fbc),
-                hex(0x11a8cd),
-                hex(0xe5e5e5),
-                hex(0x666666),
-                hex(0xf14c4c),
-                hex(0x23d18b),
-                hex(0xf5f543),
-                hex(0x3b8eea),
-                hex(0xd670d6),
-                hex(0x29b8db),
-                hex(0xffffff),
+                hex(0x27272a),
+                hex(0xf87171),
+                hex(0x4ade80),
+                hex(0xfacc15),
+                hex(0x60a5fa),
+                hex(0xc084fc),
+                hex(0x22d3ee),
+                hex(0xe4e4e7),
+                hex(0x71717a),
+                hex(0xfca5a5),
+                hex(0x86efac),
+                hex(0xfde047),
+                hex(0x93c5fd),
+                hex(0xd8b4fe),
+                hex(0x67e8f9),
+                hex(0xfafafa),
             ],
         }
     }
 
+    /// The `LIGHT` theme of `terminal.tsx`.
     pub fn light() -> Self {
         Self {
-            fg: hex(0x2b2b2b),
-            bg: hex(0xffffff),
-            cursor: hex(0x333333),
+            fg: hex(0x18181b),
+            bg: hex(0xfafafa),
+            cursor: hex(0x18181b),
             selection: Hsla {
-                a: 0.3,
-                ..hex(0x2f6fdd)
+                a: 0.5,
+                ..hex(0xa1a1aa)
             },
             ansi: [
-                hex(0x000000),
-                hex(0xcd3131),
-                hex(0x00bc00),
-                hex(0x949800),
-                hex(0x0451a5),
-                hex(0xbc05bc),
-                hex(0x0598bc),
-                hex(0x555555),
-                hex(0x666666),
-                hex(0xcd3131),
-                hex(0x14ce14),
-                hex(0xb5ba00),
-                hex(0x0451a5),
-                hex(0xbc05bc),
-                hex(0x0598bc),
-                hex(0xa5a5a5),
+                hex(0x18181b),
+                hex(0xdc2626),
+                hex(0x15803d),
+                hex(0xa16207),
+                hex(0x2563eb),
+                hex(0x9333ea),
+                hex(0x0e7490),
+                hex(0x52525b),
+                hex(0x71717a),
+                hex(0xef4444),
+                hex(0x16a34a),
+                hex(0xca8a04),
+                hex(0x3b82f6),
+                hex(0xa855f7),
+                hex(0x0891b2),
+                hex(0x27272a),
             ],
         }
     }
@@ -210,13 +212,29 @@ impl TerminalView {
     /// Feeds live output; keeps a scrolled-back view where it is.
     pub fn apply_chunk(&mut self, offset: i64, bytes: &[u8], cx: &mut Context<Self>) {
         if self.state.apply_chunk(offset, bytes) {
+            self.flush_events(cx);
             cx.notify();
         }
     }
 
     pub fn apply_catch_up(&mut self, bytes: &[u8], end: i64, cx: &mut Context<Self>) {
         self.state.apply_catch_up(bytes, end);
+        self.flush_events(cx);
         cx.notify();
+    }
+
+    /// Answers the program's queries (interactive panes only) and honors its
+    /// clipboard writes (OSC 52); it can never read the clipboard.
+    fn flush_events(&mut self, cx: &mut Context<Self>) {
+        for event in self.state.take_events() {
+            match event {
+                TermEvent::PtyWrite(reply) if self.interactive => cx.emit(TerminalInput(reply)),
+                TermEvent::PtyWrite(_) => {}
+                TermEvent::ClipboardStore(text) => {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text))
+                }
+            }
+        }
     }
 
     fn font(&self) -> Font {
@@ -270,11 +288,17 @@ impl TerminalView {
         }
     }
 
-    fn on_mouse_up(&mut self, _e: &MouseUpEvent, _w: &mut Window, cx: &mut Context<Self>) {
+    fn on_mouse_up(&mut self, e: &MouseUpEvent, _w: &mut Window, cx: &mut Context<Self>) {
         self.selecting = false;
-        // A click without a drag leaves an empty selection: drop it.
+        // A click without a drag leaves an empty selection: drop it, and open
+        // a URL under the pointer.
         if self.state.selected_text().is_none() {
             self.state.clear_selection();
+            if let Some((row, col, _)) = self.cell_at(e.position)
+                && let Some(url) = self.state.url_at(row, col)
+            {
+                cx.open_url(&url);
+            }
             cx.notify();
         }
     }
@@ -319,11 +343,7 @@ impl TerminalView {
         let is_paste = (m.secondary(cx) && key == "v") || (m.shift && key == "insert");
         if is_paste {
             if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
-                let bracketed = self
-                    .state
-                    .term
-                    .mode()
-                    .contains(TermMode::BRACKETED_PASTE);
+                let bracketed = self.state.term.mode().contains(TermMode::BRACKETED_PASTE);
                 self.state.scroll_to_bottom();
                 cx.emit(TerminalInput(paste(&text, bracketed)));
                 cx.notify();
@@ -423,6 +443,7 @@ impl Render for TerminalView {
                         build_layout(
                             &view.read(cx).state,
                             &view.read(cx).palette,
+                            view.read(cx).interactive,
                             &font,
                             font_size,
                             bounds,
@@ -464,6 +485,7 @@ impl Render for TerminalView {
 fn build_layout(
     state: &TermState,
     palette: &Palette,
+    interactive: bool,
     font: &Font,
     font_size: Pixels,
     bounds: Bounds<Pixels>,
@@ -674,7 +696,9 @@ fn build_layout(
     // Cursor: only when the program shows it and the view is not scrolled back.
     let cursor = {
         let c = content.cursor;
-        let visible = content.mode.contains(TermMode::SHOW_CURSOR)
+        // A read-only pane has no caret to show.
+        let visible = interactive
+            && content.mode.contains(TermMode::SHOW_CURSOR)
             && c.shape != CursorShape::Hidden
             && offset == 0;
         let row = c.point.line.0;

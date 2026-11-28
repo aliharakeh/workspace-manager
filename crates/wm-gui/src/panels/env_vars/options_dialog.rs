@@ -9,7 +9,7 @@ use gpui::{
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
     div, px,
 };
-use wm_api::types::{EnvVar, EnvVarUpdateInput};
+use wm_api::types::{EnvVar, EnvVarUpdateInput, SharedEnvVar};
 
 use super::model::{self, Draft};
 use crate::state::Stores;
@@ -31,6 +31,8 @@ struct OptionsDialog {
     selected: usize,
     next_key: usize,
     saving: bool,
+    /// Save through `sharedVars.update` (a workspace shared variable).
+    shared: bool,
     on_saved: OnSaved,
 }
 
@@ -38,6 +40,45 @@ struct OptionsDialog {
 pub fn open(
     stores: Stores,
     item: EnvVar,
+    on_saved: impl Fn(EnvVar, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    open_for(stores, item, false, on_saved, window, cx);
+}
+
+/// A shared variable viewed as an app variable (`asEnvVar`).
+pub fn shared_as_env_var(v: &SharedEnvVar) -> EnvVar {
+    EnvVar {
+        id: v.id,
+        config_set_id: v.set_id,
+        key: v.key.clone(),
+        value: v.value.clone(),
+        private: v.private,
+        options: v.options.clone(),
+        selected: v.selected.clone(),
+        shared_var_id: None,
+        created_at: v.created_at.clone(),
+        updated_at: v.updated_at.clone(),
+    }
+}
+
+/// Opens the dialog for a workspace shared variable; saving goes through
+/// `sharedVars.update`.
+pub fn open_shared(
+    stores: Stores,
+    item: &SharedEnvVar,
+    on_saved: impl Fn(EnvVar, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    open_for(stores, shared_as_env_var(item), true, on_saved, window, cx);
+}
+
+fn open_for(
+    stores: Stores,
+    item: EnvVar,
+    shared: bool,
     on_saved: impl Fn(EnvVar, &mut Window, &mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
@@ -52,6 +93,7 @@ pub fn open(
             selected,
             next_key: drafts.len(),
             saving: false,
+            shared,
             on_saved: Rc::new(on_saved),
         };
         for draft in &drafts {
@@ -108,14 +150,21 @@ impl OptionsDialog {
         };
         self.saving = true;
         cx.notify();
-        let (api, id) = (self.stores.api.clone(), self.item.id);
+        let (api, id, shared) = (self.stores.api.clone(), self.item.id, self.shared);
         let body = EnvVarUpdateInput {
             options: Some(options),
             selected: Some(selected),
             ..Default::default()
         };
         cx.spawn_in(window, async move |this, cx| {
-            let result = api.env_vars().update(id, &body).await;
+            let result = if shared {
+                api.shared_sets()
+                    .update_var(id, &body)
+                    .await
+                    .map(|v| shared_as_env_var(&v))
+            } else {
+                api.env_vars().update(id, &body).await
+            };
             let _ = this.update_in(cx, |this, window, cx| {
                 this.saving = false;
                 match result {

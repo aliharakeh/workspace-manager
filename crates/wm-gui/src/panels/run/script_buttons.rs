@@ -5,8 +5,8 @@
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, SharedString,
-    Styled as _, Subscription, Window,
+    App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, RenderOnce,
+    SharedString, Styled as _, Subscription, Window,
 };
 
 use crate::state::{AppStoreEvent, Stores};
@@ -176,6 +176,42 @@ impl Render for ScriptRunButton {
             })
             .on_click(cx.listener(|this, _, _, cx| this.click(cx)));
         b.into_any_element()
+    }
+}
+
+/// The script actions of an app as an element for a header or a card. The
+/// state lives in the window under a key per app and active config set, so the
+/// caller can be rebuilt every frame and the buttons follow a set switch.
+#[derive(IntoElement)]
+pub struct AppScriptButtonsView {
+    stores: Stores,
+    app_id: i64,
+}
+
+impl AppScriptButtonsView {
+    pub fn new(stores: Stores, app_id: i64) -> Self {
+        Self { stores, app_id }
+    }
+}
+
+impl RenderOnce for AppScriptButtonsView {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let (stores, app_id) = (self.stores, self.app_id);
+        let set = stores
+            .apps
+            .read(cx)
+            .find(app_id)
+            .and_then(|a| a.active_config_set_id);
+        match set {
+            Some(set) => window
+                .use_keyed_state(
+                    SharedString::from(format!("app-scripts-{app_id}-{set}")),
+                    cx,
+                    move |window, cx| AppScriptButtons::new(stores, app_id, set, window, cx),
+                )
+                .into_any_element(),
+            None => gpui::div().into_any_element(),
+        }
     }
 }
 

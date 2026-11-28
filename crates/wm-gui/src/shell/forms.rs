@@ -1,6 +1,6 @@
 //! Workspace and app dialogs (`workspace-dialogs.tsx`, `app-dialogs.tsx`):
-//! create, edit and delete. Export, import, blueprints and shared config are
-//! Phase 4 and toast "not yet ported".
+//! create, edit and delete; [`open`] also routes export, import, "from
+//! blueprint" and shared config to their own dialogs.
 
 use std::sync::Arc;
 
@@ -81,7 +81,9 @@ pub fn open(
             true
         }
         DialogKind::SharedConfig => match workspace_id {
-            Some(ws) => crate::panels::config_sets::shared_config::open_shared_config(stores, ws, window, cx),
+            Some(ws) => crate::panels::config_sets::shared_config::open_shared_config(
+                stores, ws, window, cx,
+            ),
             None => false,
         },
         DialogKind::NewAppFromBlueprint => match workspace_id {
@@ -127,6 +129,7 @@ fn delete_workspace(ws: Workspace, stores: &Stores, window: &mut Window, cx: &mu
                             if stores.route(cx).workspace_id == Some(id) {
                                 stores.go_home(cx);
                             }
+                            stores.toast_success("Workspace deleted", cx);
                         });
                     }
                     Err(e) => {
@@ -156,7 +159,10 @@ fn delete_app(app: AppRow, stores: &Stores, window: &mut Window, cx: &mut gpui::
             let (id, ws) = (app.id, app.workspace_id);
             cx.spawn(async move |cx| match stores.api.apps().delete(id).await {
                 Ok(_) => {
-                    cx.update(|cx| stores.apps.update(cx, |a, cx| a.remove(ws, id, cx)));
+                    cx.update(|cx| {
+                        stores.apps.update(cx, |a, cx| a.remove(ws, id, cx));
+                        stores.toast_success("App deleted", cx);
+                    });
                 }
                 Err(e) => {
                     cx.update(|cx| stores.toast_error(&e.message, "Failed to delete", cx));
@@ -187,6 +193,7 @@ struct WorkspaceForm {
     color: Option<String>,
     logo: Logo,
     saving: bool,
+    _sub: gpui::Subscription,
 }
 
 fn open_workspace_form(
@@ -207,13 +214,25 @@ fn open_workspace_form(
         ws.as_ref().map(|w| w.name.as_str()).unwrap_or(""),
     );
     let focus = gpui::Focusable::focus_handle(name.read(cx), cx);
-    let form = cx.new(|_| WorkspaceForm {
-        stores: stores.clone(),
-        color: ws.as_ref().and_then(|w| w.color.clone()),
-        existing: ws,
-        name,
-        logo: Logo::Keep,
-        saving: false,
+    let form = cx.new(|cx| {
+        let sub = cx.subscribe_in(
+            &name,
+            window,
+            |form: &mut WorkspaceForm, _, ev: &InputEvent, window, cx| {
+                if matches!(ev, InputEvent::PressEnter { .. }) {
+                    form.save(window, cx);
+                }
+            },
+        );
+        WorkspaceForm {
+            stores: stores.clone(),
+            color: ws.as_ref().and_then(|w| w.color.clone()),
+            existing: ws,
+            name,
+            logo: Logo::Keep,
+            saving: false,
+            _sub: sub,
+        }
     });
     dialogs::open_view_dialog(window, cx, Some(title.into()), px(448.), form, Some(focus));
 }
@@ -278,6 +297,14 @@ impl WorkspaceForm {
                                 .update(cx, |a, cx| a.set_workspace(id, vec![], cx));
                         }
                         this.stores.go_workspace(id, cx);
+                        this.stores.toast_success(
+                            if is_new {
+                                "Workspace created"
+                            } else {
+                                "Workspace updated"
+                            },
+                            cx,
+                        );
                         dialogs::close(window, cx);
                     }
                     Err(e) => this.stores.toast_error(&e.message, "Failed to save", cx),

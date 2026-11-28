@@ -154,8 +154,11 @@ impl Shell {
             } => {
                 let stores = self.stores.clone();
                 if !forms::open(kind, workspace_id, app_id, &stores, window, cx) {
-                    // Export, import, blueprints and shared config are Phase 4.
-                    stores.toast_info(format!("{} is not yet ported (Phase 4)", kind.title()), cx);
+                    // The workspace or app the dialog is about is gone.
+                    stores.toast_info(
+                        format!("{}: the workspace or app no longer exists", kind.title()),
+                        cx,
+                    );
                 }
             }
         }
@@ -182,6 +185,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.settings.update(cx, |s, _| s.reset());
         if let Some(tab) = tab {
             self.settings.update(cx, |s, cx| s.set_tab(tab, cx));
         }
@@ -472,6 +476,15 @@ impl Render for Shell {
             .bg(theme.background)
             .text_color(theme.foreground)
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
+            // The mouse's back and forward buttons walk the route history.
+            .on_mouse_down(
+                gpui::MouseButton::Navigate(gpui::NavigationDirection::Back),
+                cx.listener(|this, _, _, cx| this.stores.nav.update(cx, |n, cx| n.back(cx))),
+            )
+            .on_mouse_down(
+                gpui::MouseButton::Navigate(gpui::NavigationDirection::Forward),
+                cx.listener(|this, _, _, cx| this.stores.nav.update(cx, |n, cx| n.forward(cx))),
+            )
             // Folders dropped from the file manager become apps.
             .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
                 this.stores.drop_paths(paths.paths().to_vec(), cx)

@@ -5,9 +5,8 @@ the settings dialog, ...). Porting one only adds files under
 `crates/wm-gui/src/panels/<name>/` and keeps its name in the list in
 `panels/mod.rs`. Nothing else needs to change.
 
-All the panels of the Phase 4 table already exist as placeholders showing
-"not yet ported" and naming the React files to port. `run` and `terminal` are
-working panels; read them as examples.
+Every panel of the Phase 4 table is ported (see `PARITY.md` for the remaining
+differences); read `run` and `terminal` as examples.
 
 ## 1. Where the files go
 
@@ -32,10 +31,8 @@ keep views thin.
 | `ports`, `ready_urls`, `blueprints`, `shortcuts`, `notifications` | settings dialog tabs | `*-panel.tsx` |
 
 The workspace and app dialogs (create, edit, delete) are in
-`shell/forms.rs`. Export, import, "from blueprint" and "shared config" are
-requests the shell answers with a "not yet ported" toast
-(`state::DialogKind`); to build one, handle its `DialogKind` in
-`shell::forms::open`.
+`shell/forms.rs`, which also routes the other `state::DialogKind`s (export,
+import, "from blueprint", shared config) to their dialogs.
 
 ## 2. The registration
 

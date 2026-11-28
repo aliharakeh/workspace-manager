@@ -11,6 +11,7 @@ use gpui::{
 
 use super::open_buttons::{OpenEditorButton, OpenFolderButton};
 use super::status::app_state_badge;
+use crate::panels::run::script_buttons::AppScriptButtonsView;
 use crate::panels::{self, PanelCtx, PanelDef, Placement};
 use crate::route::AppTab;
 use crate::run_controls::{RunControls, RunVariant};
@@ -203,6 +204,7 @@ impl Render for AppDetail {
                             .flex_wrap()
                             .items_center()
                             .gap_2()
+                            .child(AppScriptButtonsView::new(stores.clone(), app_id))
                             .when(tab != AppTab::Run, |d| {
                                 d.child(
                                     RunControls::new("app-run", app_id)

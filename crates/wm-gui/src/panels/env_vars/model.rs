@@ -139,7 +139,7 @@ pub fn import_messages(res: &ImportEnvResult) -> Vec<(Level, String)> {
             ),
         )),
         None => out.push((
-            Level::Info,
+            Level::Warning,
             "Template was not created for the imported file".into(),
         )),
     }
@@ -419,7 +419,7 @@ mod tests {
         assert_eq!(
             m[1],
             (
-                Level::Info,
+                Level::Warning,
                 "Template was not created for the imported file".into()
             )
         );

@@ -28,11 +28,19 @@ impl SettingsDialog {
         }
     }
 
+    /// Panels reload each time their tab is shown (`active` in React), so a
+    /// tab is built afresh when it is selected or the dialog opens.
     pub fn set_tab(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
         if self.tab != tab {
             self.tab = tab;
+            self.built.remove(&tab);
             cx.notify();
         }
+    }
+
+    /// The dialog is about to open: drop the built panels so they reload.
+    pub fn reset(&mut self) {
+        self.built.clear();
     }
 }
 

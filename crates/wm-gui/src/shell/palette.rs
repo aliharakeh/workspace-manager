@@ -127,6 +127,7 @@ pub struct Palette {
     input: Entity<InputState>,
     items: Vec<PaletteItem>,
     active: usize,
+    scroll: gpui::ScrollHandle,
     shortcut: String,
     _subs: Vec<Subscription>,
 }
@@ -158,6 +159,7 @@ impl Palette {
             input,
             items,
             active: 0,
+            scroll: gpui::ScrollHandle::new(),
             shortcut,
             _subs: subs,
         }
@@ -203,11 +205,24 @@ impl Palette {
     }
 
     fn move_active(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let n = self.ordered(cx).len();
+        let ordered = self.ordered(cx);
+        let n = ordered.len();
         if n == 0 {
             return;
         }
         self.active = (self.active as isize + delta).clamp(0, n as isize - 1) as usize;
+        // Section headers are children of the list too.
+        let workspaces = ordered
+            .iter()
+            .filter(|r| r.kind == PaletteKind::Workspace)
+            .count();
+        let child = self.active
+            + if self.active >= workspaces && workspaces > 0 {
+                2
+            } else {
+                1
+            };
+        self.scroll.scroll_to_item(child);
         cx.notify();
     }
 }
@@ -223,6 +238,7 @@ impl Render for Palette {
             .id("palette-list")
             .max_h(px(416.))
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .p_1p5();
         if ordered.is_empty() {
             list = list.child(

@@ -63,8 +63,10 @@ async fn main() {
         .await
         .unwrap();
     let shared_id = shared["id"].as_i64().unwrap();
-    for (key, value, private) in [("TEAM_TOKEN", "tok_123", true), ("REGION", "eu-west-1", false)]
-    {
+    for (key, value, private) in [
+        ("TEAM_TOKEN", "tok_123", true),
+        ("REGION", "eu-west-1", false),
+    ] {
         let _: Value = c
             .call(
                 "sharedVars.create",

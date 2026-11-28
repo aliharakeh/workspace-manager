@@ -12,10 +12,7 @@
 //! switching tabs. Panels refetch in place by subscribing to
 //! [`crate::state::AppStore`] events.
 
-use gpui::{
-    AnyView, App, AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _,
-    Window, div,
-};
+use gpui::{AnyView, App, Window};
 use wm_api::types::{App as AppRow, Workspace};
 
 use crate::route::AppTab;
@@ -93,104 +90,6 @@ pub struct PanelDef {
     pub placement: Placement,
     /// Creates the panel's view.
     pub build: fn(&PanelCtx, &mut Window, &mut App) -> AnyView,
-}
-
-/// The "not yet ported" view every placeholder panel builds.
-pub struct NotPorted {
-    title: &'static str,
-    icon: IconName,
-    /// The React sources to port, shown so the porter knows where to look.
-    sources: &'static str,
-    phase4_row: &'static str,
-    /// A one-line note instead of a full empty state (for the header strip).
-    inline: bool,
-}
-
-impl NotPorted {
-    pub fn new(
-        title: &'static str,
-        icon: IconName,
-        sources: &'static str,
-        phase4_row: &'static str,
-    ) -> Self {
-        Self {
-            title,
-            icon,
-            sources,
-            phase4_row,
-            inline: false,
-        }
-    }
-
-    /// A one-line placeholder, for panels that live in a strip rather than a page.
-    pub fn inline_view(
-        title: &'static str,
-        icon: IconName,
-        sources: &'static str,
-        phase4_row: &'static str,
-        cx: &mut App,
-    ) -> AnyView {
-        cx.new(|_| NotPorted {
-            inline: true,
-            ..NotPorted::new(title, icon, sources, phase4_row)
-        })
-        .into()
-    }
-
-    /// Builds the placeholder view; what a placeholder's `build` returns.
-    pub fn view(
-        title: &'static str,
-        icon: IconName,
-        sources: &'static str,
-        phase4_row: &'static str,
-        cx: &mut App,
-    ) -> AnyView {
-        cx.new(|_| NotPorted::new(title, icon, sources, phase4_row))
-            .into()
-    }
-}
-
-impl Render for NotPorted {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let muted = cx.theme().muted_foreground;
-        if self.inline {
-            return h_flex()
-                .gap_2()
-                .items_center()
-                .px_2p5()
-                .py_1()
-                .self_start()
-                .rounded(gpui::px(8.))
-                .border_1()
-                .border_dashed()
-                .border_color(cx.theme().border)
-                .text_xs()
-                .text_color(muted)
-                .child(Icon::new(self.icon).size(gpui::px(14.)))
-                .child(format!(
-                    "{}: not yet ported (Phase 4, {})",
-                    self.title, self.phase4_row
-                ))
-                .into_any_element();
-        }
-        div()
-            .flex_1()
-            .flex()
-            .items_center()
-            .justify_center()
-            .p_6()
-            .text_color(muted)
-            .child(empty_state(
-                Some(self.icon),
-                format!("{}: not yet ported", self.title),
-                Some(format!(
-                    "Phase 4, {}. Port from {}.",
-                    self.phase4_row, self.sources
-                )),
-                [],
-            ))
-            .into_any_element()
-    }
 }
 
 /// Registers panels: one name per panel. Each name is a folder

@@ -23,7 +23,6 @@ use crate::ui::dialogs;
 use crate::ui::prelude::*;
 use crate::ui::{DropdownMenu as _, PopupMenuItem};
 use editor::CommandConfigPanel;
-use script_buttons::AppScriptButtons;
 
 pub static PANEL: PanelDef = PanelDef {
     id: "run",
@@ -42,13 +41,12 @@ struct RunPanel {
     ctx: PanelCtx,
     /// The editor of the selected configuration, and the key it was built for.
     editor: Option<(String, Entity<CommandConfigPanel>)>,
-    scripts: Option<Entity<AppScriptButtons>>,
     busy: bool,
     _subs: Vec<Subscription>,
 }
 
 impl RunPanel {
-    fn new(ctx: PanelCtx, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(ctx: PanelCtx, _window: &mut Window, cx: &mut Context<Self>) -> Self {
         let app_id = ctx.app_id();
         ctx.stores
             .runner
@@ -57,14 +55,9 @@ impl RunPanel {
             cx.observe(&ctx.stores.runner, |_, _, cx| cx.notify()),
             cx.observe(&ctx.stores.local, |_, _, cx| cx.notify()),
         ];
-        let scripts = ctx.app(cx).and_then(|a| a.active_config_set_id).map(|set| {
-            let stores = ctx.stores.clone();
-            cx.new(|cx| AppScriptButtons::new(stores, app_id, set, window, cx))
-        });
         Self {
             ctx,
             editor: None,
-            scripts,
             busy: false,
             _subs: subs,
         }
@@ -350,8 +343,7 @@ impl Render for RunPanel {
                             this.confirm_delete(del.clone(), window, cx)
                         })),
                 )
-            })
-            .when_some(self.scripts.clone(), |d, s| d.child(s));
+            });
 
         let body = match &self.editor {
             Some((_, e)) => e.clone().into_any_element(),

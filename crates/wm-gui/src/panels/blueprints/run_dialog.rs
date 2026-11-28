@@ -424,7 +424,7 @@ impl RunDialog {
                             .update(cx, |l, _| l.set_blueprint_parent(&body.parent_path));
                         this.stores.toast_success("App created", cx);
                         if !r.warning.is_empty() {
-                            this.stores.toast_info(r.warning.clone(), cx);
+                            this.stores.toast_warning(r.warning.clone(), cx);
                         }
                         this.created(r.app, window, cx);
                     }

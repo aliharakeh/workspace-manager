@@ -4,14 +4,10 @@
 //!
 //! Unsaved edits of a row live in the row's own entity, which survives the
 //! silent refetch after another client's write (`dataEpoch` in React).
-//!
-//! Gap: the "Link shared variables" / "Change set" dialog
-//! (`link-shared-dialog.tsx`) belongs to the config sets row of Phase 4; the
-//! buttons say so for now.
 
 mod model;
-mod options_dialog;
-mod provider;
+pub(crate) mod options_dialog;
+pub(crate) mod provider;
 mod row;
 mod script_button;
 mod secret;
@@ -30,6 +26,7 @@ use self::provider::EnvProviderEditor;
 use self::row::{EnvVarRow, RowEvent, SharedEnvVarRow};
 use self::script_button::ScriptRunButton;
 use self::secret::{secret_input, secret_state, set_secret, set_text};
+use super::config_sets::link_shared::{LinkSharedParams, open_link_shared};
 use super::{PanelCtx, PanelDef, Placement};
 use crate::route::AppTab;
 use crate::state::{AppStoreEvent, Level};
@@ -369,6 +366,7 @@ impl EnvVarsPanel {
                                 match level {
                                     Level::Success => this.ctx.stores.toast_success(text, cx),
                                     Level::Info => this.ctx.stores.toast_info(text, cx),
+                                    Level::Warning => this.ctx.stores.toast_warning(text, cx),
                                     Level::Error => this.ctx.stores.toast_error(&text, "", cx),
                                 }
                             }
@@ -385,11 +383,32 @@ impl EnvVarsPanel {
         .detach();
     }
 
-    fn link_shared(&mut self, cx: &mut Context<Self>) {
-        self.ctx.stores.toast_info(
-            "Linking shared variables is part of the shared config dialog, which is not yet ported (Phase 4, row 5).",
-            cx,
-        );
+    fn link_shared(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(set), Some(workspace_id)) = (self.config_set.clone(), self.ctx.workspace_id)
+        else {
+            return;
+        };
+        let own_keys = model::split_shared(&self.vars)
+            .0
+            .iter()
+            .map(|v| v.key.clone())
+            .collect();
+        let weak = cx.entity().downgrade();
+        let handle = window.window_handle();
+        let params = LinkSharedParams {
+            workspace_id,
+            config_set_id: set.id,
+            config_set_name: set.name.clone(),
+            current_set_id: set.shared_set_id,
+            own_keys,
+            on_linked: std::rc::Rc::new(move |cx| {
+                let weak = weak.clone();
+                let _ = cx.update_window(handle, move |_, window, cx| {
+                    let _ = weak.update(cx, |this, cx| this.load(true, window, cx));
+                });
+            }),
+        };
+        open_link_shared(&self.ctx.stores, params, window, cx);
     }
 
     fn open_unlink(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -521,8 +540,8 @@ impl Render for EnvVarsPanel {
                                         .icon(IconName::Link2)
                                         .label("Link shared variables")
                                         .tooltip("Take variables from the workspace's shared config")
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.link_shared(cx)
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.link_shared(window, cx)
                                         })),
                                 )
                             }),
@@ -608,7 +627,7 @@ impl Render for EnvVarsPanel {
                                         .label("Change set")
                                         .tooltip("Link another shared set")
                                         .on_click(
-                                            cx.listener(|this, _, _, cx| this.link_shared(cx)),
+                                            cx.listener(|this, _, window, cx| this.link_shared(window, cx)),
                                         ),
                                 )
                                 .child(

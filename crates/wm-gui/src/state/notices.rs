@@ -8,6 +8,7 @@ use gpui::{Context, EventEmitter};
 pub enum Level {
     Info,
     Success,
+    Warning,
     Error,
 }
 
@@ -48,6 +49,11 @@ impl Notices {
     /// `toast.success(...)`.
     pub fn success(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
         self.push(Level::Success, message, cx);
+    }
+
+    /// `toast.warning(...)`.
+    pub fn warning(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
+        self.push(Level::Warning, message, cx);
     }
 
     /// `toast(...)`.

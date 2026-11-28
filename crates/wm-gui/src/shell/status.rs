@@ -1,7 +1,10 @@
 //! The app state widgets (`AppStatusDot` and `AppStateBadge` of
 //! `app-run-controls.tsx`) and the workspace logo (`workspace-logo.tsx`).
 
-use gpui::{AnyElement, App, IntoElement as _, Styled as _, img, px};
+use gpui::{
+    AnyElement, App, InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _,
+    img, px,
+};
 use wm_api::types::{StatusEvent, Workspace};
 
 use crate::app_state::{AppVisualState, app_state_label, visual_state_of};
@@ -11,7 +14,24 @@ use crate::ui::{Tone, status_dot, theme};
 
 /// A dot for an app's state.
 pub fn app_status_dot(status: Option<&StatusEvent>) -> impl gpui::IntoElement {
-    status_dot(Tone::from(visual_state_of(status)))
+    let state = visual_state_of(status);
+    let (running, kind, error) = match status {
+        Some(s) => (s.running, s.kind.as_str(), s.error.as_str()),
+        None => (false, "", ""),
+    };
+    let title = if state == AppVisualState::Failed {
+        error.to_string()
+    } else {
+        app_state_label(running, kind).to_string()
+    };
+    let dot = gpui::div()
+        .id("app-status-dot")
+        .child(status_dot(Tone::from(state)));
+    if title.is_empty() {
+        dot.into_any_element()
+    } else {
+        tooltip_text(dot, title).into_any_element()
+    }
 }
 
 /// A colored pill with a dot: the running configuration's name, Building,
@@ -32,8 +52,19 @@ pub fn app_state_badge(status: Option<&StatusEvent>) -> impl gpui::IntoElement {
         AppVisualState::Running if !config.is_empty() => config.to_string(),
         _ => app_state_label(running, kind).to_string(),
     };
-    let _ = error;
-    pill(label).tone(Tone::from(state)).with_dot()
+    let title = match state {
+        AppVisualState::Failed => error.to_string(),
+        AppVisualState::Running if !config.is_empty() => format!("Running {config}"),
+        _ => label.clone(),
+    };
+    let badge = gpui::div()
+        .id("app-state-badge")
+        .child(pill(label).tone(Tone::from(state)).with_dot());
+    if title.is_empty() {
+        badge.into_any_element()
+    } else {
+        tooltip_text(badge, title).into_any_element()
+    }
 }
 
 /// The workspace's logo, or a folder in the workspace's color when it has none

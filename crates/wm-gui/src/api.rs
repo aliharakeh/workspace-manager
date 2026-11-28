@@ -11,8 +11,8 @@
 //! ```
 //!
 //! Methods the Go GUI runs in its own process (git, file dialogs, URL
-//! opening) are either implemented on GPUI (the pickers, see [`fs`]) or are
-//! stubs returning an `unavailable` error until Phase 4 ports them (git).
+//! opening) are implemented in this process (git through `wm-git`, the pickers
+//! on GPUI, see [`fs`]).
 //! Like `bind.go`, a few calls swallow errors by design (`runner.status`,
 //! `runner.output`, `apps.editors`, `runner.resize`, `blueprints.resolve`,
 //! `blueprints.resize`, `blueprints.cancel`); they are documented below.
@@ -32,9 +32,9 @@ use wm_api::types as t;
 use crate::link::Link;
 
 mod git;
-pub use git::{Git, install_announcer as install_git_announcer};
 #[cfg(test)]
 pub(crate) use git::ANNOUNCER_TEST_LOCK;
+pub use git::{Git, install_announcer as install_git_announcer};
 
 /// A failed call. `kind` is the daemon's error kind (`Failed` for transport
 /// problems); `message` is what a toast shows.
@@ -50,11 +50,6 @@ impl ApiError {
             kind,
             message: message.into(),
         }
-    }
-
-    /// For GUI-process operations that are not ported yet.
-    pub fn unavailable(message: impl Into<String>) -> Self {
-        Self::new(Kind::Unavailable, message)
     }
 }
 

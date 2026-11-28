@@ -2,7 +2,9 @@
 //! bytes, plus the offset bookkeeping that joins the `runner.output` catch-up
 //! to the live `LogEvent` stream (the same rule as `logs-panel.tsx`).
 
-use alacritty_terminal::event::VoidListener;
+use std::sync::{Arc, Mutex};
+
+use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
@@ -10,6 +12,34 @@ use alacritty_terminal::term::{Config, Term};
 use alacritty_terminal::vte::ansi::Processor;
 
 pub const SCROLLBACK: usize = 10_000;
+
+/// What the emulator asks of its host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TermEvent {
+    /// A reply to a query (cursor position, device attributes, ...) that must
+    /// go back to the program's input.
+    PtyWrite(String),
+    /// OSC 52: the program wants this text on the clipboard. The clipboard is
+    /// never read for it.
+    ClipboardStore(String),
+}
+
+/// Collects the events of one emulator.
+#[derive(Clone, Default)]
+pub struct Listener(Arc<Mutex<Vec<TermEvent>>>);
+
+impl EventListener for Listener {
+    fn send_event(&self, event: Event) {
+        let e = match event {
+            Event::PtyWrite(s) => TermEvent::PtyWrite(s),
+            Event::ClipboardStore(_, s) => TermEvent::ClipboardStore(s),
+            _ => return,
+        };
+        if let Ok(mut q) = self.0.lock() {
+            q.push(e);
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TermSize {
@@ -30,7 +60,8 @@ impl Dimensions for TermSize {
 }
 
 pub struct TermState {
-    pub term: Term<VoidListener>,
+    pub term: Term<Listener>,
+    events: Listener,
     parser: Processor,
     pub size: TermSize,
     /// Bytes of the command's output consumed so far (the next expected
@@ -53,8 +84,10 @@ impl TermState {
             scrolling_history: SCROLLBACK,
             ..Config::default()
         };
+        let events = Listener::default();
         Self {
-            term: Term::new(config, &size, VoidListener),
+            term: Term::new(config, &size, events.clone()),
+            events,
             parser: Processor::new(),
             size,
             end: 0,
@@ -68,6 +101,15 @@ impl TermState {
     pub fn feed(&mut self, bytes: &[u8]) {
         self.fed_bytes += bytes.len() as u64;
         self.parser.advance(&mut self.term, bytes);
+    }
+
+    /// The events raised since the last call.
+    pub fn take_events(&mut self) -> Vec<TermEvent> {
+        self.events
+            .0
+            .lock()
+            .map(|mut q| std::mem::take(&mut *q))
+            .unwrap_or_default()
     }
 
     /// A new session: forget everything.
@@ -104,6 +146,8 @@ impl TermState {
             fresh.pending = std::mem::take(&mut self.pending);
             *self = fresh;
             self.feed(bytes);
+            // The snapshot replays old output: its queries were answered then.
+            self.take_events();
             self.end = end;
         }
         self.loading = false;
@@ -170,6 +214,28 @@ impl TermState {
         self.term.selection_to_string().filter(|s| !s.is_empty())
     }
 
+    /// The URL under a viewport cell, if any (`WebLinksAddon`).
+    pub fn url_at(&self, row: usize, col: usize) -> Option<String> {
+        let line = Line(row as i32 - self.display_offset() as i32);
+        let cells = &self.term.grid()[line];
+        // One char per column; the right half of a wide char counts as blank.
+        let chars: Vec<char> = (0..self.size.cols)
+            .map(|c| {
+                let cell = &cells[Column(c)];
+                if cell
+                    .flags
+                    .contains(alacritty_terminal::term::cell::Flags::WIDE_CHAR_SPACER)
+                    || cell.c == '\0'
+                {
+                    ' '
+                } else {
+                    cell.c
+                }
+            })
+            .collect();
+        url_in(&chars, col)
+    }
+
     /// The text of one visible row (trailing blanks trimmed), for tests.
     pub fn row_text(&self, row: usize) -> String {
         let line = Line(row as i32 - self.display_offset() as i32);
@@ -188,9 +254,57 @@ impl TermState {
     }
 }
 
+/// The `http(s)://` URL covering column `col` of a row of chars.
+pub fn url_in(chars: &[char], col: usize) -> Option<String> {
+    let text: String = chars.iter().collect();
+    let mut from = 0;
+    while let Some(i) = text[from..].find("http") {
+        let start_byte = from + i;
+        let rest = &text[start_byte..];
+        if rest.starts_with("http://") || rest.starts_with("https://") {
+            let mut end = rest
+                .find(|c: char| c.is_whitespace() || "<>\"'`".contains(c))
+                .unwrap_or(rest.len());
+            while let Some(c) = rest[..end].chars().next_back() {
+                if !".,;:!?)]}".contains(c) {
+                    break;
+                }
+                end -= c.len_utf8();
+            }
+            let start = text[..start_byte].chars().count();
+            let len = rest[..end].chars().count();
+            if col >= start && col < start + len {
+                return Some(rest[..end].to_string());
+            }
+        }
+        from = start_byte + "http".len();
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_urls_under_a_column() {
+        let row: Vec<char> = "Local: http://localhost:5173/, ok".chars().collect();
+        assert_eq!(url_in(&row, 3), None);
+        assert_eq!(url_in(&row, 7).as_deref(), Some("http://localhost:5173/"));
+        assert_eq!(url_in(&row, 29), None);
+        assert_eq!(url_in(&row, 31), None);
+    }
+
+    #[test]
+    fn queries_and_osc52_become_events() {
+        let mut t = TermState::new(20, 4);
+        t.feed(b"\x1b[6n");
+        t.feed(b"\x1b]52;c;aGk=\x07");
+        let events = t.take_events();
+        assert!(events.contains(&TermEvent::PtyWrite("\x1b[1;1R".into())));
+        assert!(events.contains(&TermEvent::ClipboardStore("hi".into())));
+        assert!(t.take_events().is_empty());
+    }
 
     #[test]
     fn feeds_text_and_colors() {

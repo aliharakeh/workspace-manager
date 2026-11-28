@@ -22,8 +22,8 @@
 pub mod api;
 pub mod app_state;
 pub mod link;
-pub mod logo;
 pub mod local;
+pub mod logo;
 pub mod panels;
 pub mod route;
 pub mod run_controls;

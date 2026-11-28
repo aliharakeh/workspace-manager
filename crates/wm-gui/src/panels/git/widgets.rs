@@ -112,7 +112,7 @@ pub fn editor_menu(
 pub fn toast(stores: &Stores, level: Level, message: &str, cx: &mut App) {
     match level {
         Level::Success => stores.toast_success(message, cx),
-        Level::Warning => stores.toast_info(message, cx),
+        Level::Warning => stores.toast_warning(message, cx),
         Level::Error => stores.toast_error(message, "", cx),
     }
 }

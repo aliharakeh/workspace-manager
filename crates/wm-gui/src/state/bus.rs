@@ -5,8 +5,8 @@ use gpui::EventEmitter;
 
 use crate::panels::SettingsTab;
 
-/// Modal dialogs the shell can open (Phase 4 row 1 and friends). The ones that
-/// are not built yet toast "not yet ported".
+/// Modal dialogs the shell can open. A request whose workspace or app is gone
+/// toasts that it cannot be opened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DialogKind {
     NewWorkspace,

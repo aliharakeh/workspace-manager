@@ -674,6 +674,11 @@ impl Stores {
         self.notices.update(cx, |n, cx| n.success(m, cx));
     }
 
+    pub fn toast_warning(&self, message: impl Into<String>, cx: &mut App) {
+        let m = message.into();
+        self.notices.update(cx, |n, cx| n.warning(m, cx));
+    }
+
     pub fn toast_info(&self, message: impl Into<String>, cx: &mut App) {
         let m = message.into();
         self.notices.update(cx, |n, cx| n.info(m, cx));
