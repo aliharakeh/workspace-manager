@@ -41,7 +41,7 @@ func TestStartsDaemonAndServesTools(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	t.Cleanup(cancel)
 	cmd := exec.CommandContext(ctx, exe, "mcp")
-	cmd.Env = append(os.Environ(), "WM_DATA_DIR="+data, "WM_DAEMON=")
+	cmd.Env = append(os.Environ(), "WM_DATA_DIR="+data, "WM_DAEMON="+os.Getenv("WM_TEST_DAEMON"))
 	stdin, _ := cmd.StdinPipe()
 	stdout, _ := cmd.StdoutPipe()
 	if err := cmd.Start(); err != nil {
@@ -87,7 +87,11 @@ func TestStartsDaemonAndServesTools(t *testing.T) {
 	// Race GUI and MCP auto-starts against a fresh folder. They must converge on
 	// the same daemon, preserve both writes and deliver changes to the GUI.
 	t.Setenv("WM_DATA_DIR", data)
-	t.Setenv("WM_DAEMON", exe)
+	daemonExe := exe
+	if ext := os.Getenv("WM_TEST_DAEMON"); ext != "" {
+		daemonExe = ext // run the suite against another daemon build
+	}
+	t.Setenv("WM_DAEMON", daemonExe)
 	type connected struct {
 		c   *client.Client
 		err error

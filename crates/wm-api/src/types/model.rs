@@ -481,8 +481,9 @@ pub struct RunConfigSaveInput {
     pub name: Option<String>,
     pub detect_ready: Option<bool>,
     pub mode: Option<String>,
-    #[serde(deserialize_with = "null_default")]
-    pub commands: Vec<RunCommandInput>,
+    /// `None` (omitted or `null`) keeps the stored commands; `Some(vec![])`
+    /// deletes them all.
+    pub commands: Option<Vec<RunCommandInput>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -559,8 +560,9 @@ pub struct AppAIRunCommand {
 pub struct AppAIRunPatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
-    #[serde(skip_serializing_if = "is_default", deserialize_with = "null_default")]
-    pub commands: Vec<AppAIRunCommand>,
+    /// `None` keeps the current commands; `Some(vec![])` clears them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commands: Option<Vec<AppAIRunCommand>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

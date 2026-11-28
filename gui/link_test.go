@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -21,6 +22,9 @@ func TestAppTalksToTheDaemon(t *testing.T) {
 	}
 	if out, err := exec.Command("go", "build", "-o", exe, "..").CombinedOutput(); err != nil {
 		t.Fatalf("build workspace-manager: %v\n%s", err, out)
+	}
+	if ext := os.Getenv("WM_TEST_DAEMON"); ext != "" {
+		exe = ext // run the suite against another daemon build
 	}
 	t.Setenv("WM_DAEMON", exe)
 	t.Setenv("WM_DATA_DIR", t.TempDir())

@@ -4,6 +4,7 @@ package daemon_test
 
 import (
 	"os"
+	"os/exec"
 	"context"
 	"encoding/json"
 	"runtime"
@@ -27,6 +28,10 @@ func startServer(t *testing.T) *client.Client {
 	dir := t.TempDir()
 	t.Setenv("WM_DATA_DIR", dir)
 	t.Setenv("WM_DAEMON_IDLE", "2m")
+
+	if exe := os.Getenv("WM_TEST_DAEMON"); exe != "" {
+		return startExternalServer(t, exe)
+	}
 
 	database, err := db.Open()
 	if err != nil {
@@ -535,4 +540,39 @@ func TestTCPEndpointNeedsTheToken(t *testing.T) {
 	if err := c.Call(api.MethodWorkspacesList, nil, &ws); err != nil {
 		t.Fatalf("workspaces.list over TCP: %v", err)
 	}
+}
+
+// startExternalServer runs the daemon from another executable (for example the
+// Rust build) on the test's data folder, so this suite can be run against it:
+// WM_TEST_DAEMON=<path> go test ./daemon -run ...
+func startExternalServer(t *testing.T, exe string) *client.Client {
+	t.Helper()
+	cmd := exec.Command(exe, "daemon")
+	cmd.Env = os.Environ()
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start %s: %v", exe, err)
+	}
+	exited := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(exited) }()
+	var c *client.Client
+	var err error
+	for i := 0; i < 100; i++ {
+		c, err = client.Dial(client.Options{Kind: "agent", Version: "test"})
+		if err == nil {
+			t.Cleanup(func() {
+				_ = c.Call(api.MethodStop, nil, nil)
+				_ = c.Close()
+				select {
+				case <-exited:
+				case <-time.After(5 * time.Second):
+					_ = cmd.Process.Kill()
+				}
+			})
+			return c
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	_ = cmd.Process.Kill()
+	t.Fatalf("dial: %v", err)
+	return nil
 }

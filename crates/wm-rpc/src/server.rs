@@ -78,7 +78,7 @@ where
         let parsed = if v.is_null() {
             Ok(P::default())
         } else {
-            serde_json::from_value::<P>(v)
+            serde_json::from_value::<P>(strip_nulls(v))
                 .map_err(|e| Error::invalid(format!("invalid parameters: {e}")))
         };
         match parsed {
@@ -92,6 +92,23 @@ where
             }
         }
     })
+}
+
+/// Drops object members whose value is `null`, recursively. Go's decoder
+/// treats a JSON `null` as "leave the zero value" for every non-pointer field,
+/// and a pointer field as unset, which is what a missing key means here too, so
+/// removing them gives serde the same reading.
+fn strip_nulls(v: Value) -> Value {
+    match v {
+        Value::Object(m) => Value::Object(
+            m.into_iter()
+                .filter(|(_, v)| !v.is_null())
+                .map(|(k, v)| (k, strip_nulls(v)))
+                .collect(),
+        ),
+        Value::Array(a) => Value::Array(a.into_iter().map(strip_nulls).collect()),
+        other => other,
+    }
 }
 
 /// The standard hello: parses [`ClientInfo`] from the params and replies

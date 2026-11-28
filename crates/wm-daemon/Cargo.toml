@@ -1,0 +1,26 @@
+[package]
+name = "wm-daemon"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+wm-api.workspace = true
+wm-db = { path = "../wm-db" }
+wm-native = { path = "../wm-native" }
+wm-rpc = { path = "../wm-rpc" }
+wm-services = { path = "../wm-services" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+base64.workspace = true
+regex.workspace = true
+serde_yaml_ng.workspace = true
+anyhow = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif"] }
+rusqlite.workspace = true
+tempfile.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

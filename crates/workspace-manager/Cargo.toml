@@ -1,0 +1,12 @@
+[package]
+name = "workspace-manager"
+edition.workspace = true
+version.workspace = true
+
+[[bin]]
+name = "workspace-manager"
+path = "src/main.rs"
+
+[dependencies]
+wm-daemon = { path = "../wm-daemon" }
+anyhow = "1"

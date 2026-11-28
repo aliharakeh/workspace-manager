@@ -8,11 +8,8 @@ use wm_api::types as t;
 
 /// What `save_named_run` takes. Go used `types.RunConfigSaveInput`, where
 /// `Commands == nil` (leave the commands alone) differs from an empty slice
-/// (delete them all). `wm_api::types::RunConfigSaveInput.commands` is a `Vec`
-/// and cannot say which, so this keeps the distinction in `commands`.
-///
-/// `From<RunConfigSaveInput>` maps an empty list to `None` (keep), the safe
-/// reading for a request that merely omitted `commands`.
+/// (delete them all); `commands` keeps that distinction, as does
+/// `wm_api::types::RunConfigSaveInput.commands`.
 #[derive(Debug, Clone, Default)]
 pub struct RunSaveInput {
     pub name: Option<String>,
@@ -27,7 +24,7 @@ impl From<t::RunConfigSaveInput> for RunSaveInput {
             name: b.name,
             detect_ready: b.detect_ready,
             mode: b.mode,
-            commands: (!b.commands.is_empty()).then_some(b.commands),
+            commands: b.commands,
         }
     }
 }

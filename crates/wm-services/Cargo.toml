@@ -1,0 +1,17 @@
+[package]
+name = "wm-services"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+wm-api.workspace = true
+wm-db = { path = "../wm-db" }
+wm-native = { path = "../wm-native" }
+serde.workspace = true
+serde_json.workspace = true
+base64.workspace = true
+regex.workspace = true
+handlebars = "6"
+
+[dev-dependencies]
+tempfile.workspace = true
