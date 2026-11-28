@@ -11,13 +11,10 @@ Group related apps into a workspace, then start, stop, or restart them from the 
 or your AI coding agent. They share one background daemon, so every
 view stays in sync and your apps keep running when you close the window.
 
-[![Go](https://img.shields.io/badge/Go-00ADD8?style=for-the-badge&logo=go&logoColor=white)](https://go.dev/)
-[![Wails](https://img.shields.io/badge/Wails_v3-DF0000?style=for-the-badge&logo=wails&logoColor=white)](https://wails.io/)
-[![React](https://img.shields.io/badge/React_19-20232A?style=for-the-badge&logo=react&logoColor=61DAFB)](https://react.dev/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![Bun](https://img.shields.io/badge/Bun-000000?style=for-the-badge&logo=bun&logoColor=white)](https://bun.sh/)
+[![Rust](https://img.shields.io/badge/Rust-000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
+[![GPUI](https://img.shields.io/badge/GPUI-084CCF?style=for-the-badge)](https://www.gpui.rs/)
 [![SQLite](https://img.shields.io/badge/SQLite-003B57?style=for-the-badge&logo=sqlite&logoColor=white)](https://sqlite.org/)
-[![MCP](https://img.shields.io/badge/MCP-server-6E56CF?style=for-the-badge)](mcp/README.md)
+[![MCP](https://img.shields.io/badge/MCP-server-6E56CF?style=for-the-badge)](crates/wm-mcp/README.md)
 
 </div>
 
@@ -31,7 +28,6 @@ flowchart LR
     D --> R(["▶️ runner + terminals"])
     D --> B(["🪄 blueprints"])
     APP --> G(["🌿 git"])
-    APP --> A(["✨ app AI"])
 ```
 
 ## 🎯 The problem it solves
@@ -51,8 +47,8 @@ One setup, two ways in. Change something in any of them and the others update li
 
 | | Client | Best when you want to | Learn more |
 |:---:|---|---|---|
-| 🖥️ | **Desktop app** | See every workspace at once, follow live terminals, manage branches and worktrees, draft blueprints with AI. | this page |
-| 🤖 | **MCP server** | Let Claude Code or any MCP agent list your apps, tweak config, and start or stop them, with secrets you've marked private kept out of its sight. | [mcp/](mcp/README.md) |
+| 🖥️ | **Desktop app** | See every workspace at once, follow live terminals, manage branches and worktrees. | this page |
+| 🤖 | **MCP server** | Let Claude Code or any MCP agent list your apps, tweak config, and start or stop them, with secrets you've marked private kept out of its sight. | [wm-mcp](crates/wm-mcp/README.md) |
 
 ## 🧩 One daemon behind it all
 
@@ -82,57 +78,44 @@ Every client starts it on demand, so there is nothing to launch by hand.
 
 ## 📁 Project layout
 
-See the [architecture map](docs/architecture.md) for request flow, ownership and
-the domain file conventions.
+See the [architecture map](docs/architecture.md) for request flow and ownership.
 
 | Path | Role |
 |---|---|
-| `main.go` | Dispatches GUI (default), `mcp` and `daemon` modes before starting Wails |
-| `gui` | The desktop app's Go side: the surface the frontend calls, its link to the daemon, file dialogs; `ai` and `git` live below it |
-| `mcp` | MCP server so coding agents can drive the daemon ([details](mcp/README.md)) |
-| `daemon` | Background startup and `db`, `ops`, `services` (runner, templates, blueprints), `handlers` |
-| `shared` | What every side uses: `api` (types and the method list), `rpc`, `client`, `native` |
-| `frontend/` | The React UI |
-| `build/` | Wails build assets; `build/bin` is the output |
+| `crates/workspace-manager` | The executable: dispatches GUI (default), `mcp` and `daemon` modes; Windows resources |
+| `crates/wm-gui` | The desktop app (GPUI) |
+| `crates/wm-git` | Git and worktree operations used by the GUI |
+| `crates/wm-mcp` | MCP server so coding agents can drive the daemon ([details](crates/wm-mcp/README.md)) |
+| `crates/wm-daemon` | Daemon lifecycle, `handlers` and `ops` |
+| `crates/wm-services` | Runner, templates, blueprints, notifier |
+| `crates/wm-db` | SQLite schema, upgrades and repositories |
+| `crates/wm-api`, `wm-rpc`, `wm-native` | Contract (methods, events, types), wire protocol and client, OS helpers |
+| `build/` | Windows icon/manifest/installer, macOS plists; `build/bin` is the output |
 
 ## 🛠️ Development
 
-Needs [Go](https://go.dev/) 1.26+ 🐹, [Wails](https://v3.wails.io/) v3 (beta.34) and [Bun](https://bun.sh/) 🥟.
-
-Install the matching CLI once: `go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.34`.
+Needs a recent stable [Rust](https://rustup.rs/) toolchain (edition 2024). On Windows, the MSVC
+toolchain and the Windows SDK (for `rc.exe`) are required.
 
 From the repo root:
 
 ```bash
-go build ./...
-go test ./...
-wails3 task dev            # Wails + Vite (port 5174)
-.\build.ps1                # everything -> build/bin
-wails3 generate bindings -ts -clean=true # regenerate frontend/bindings
+cargo build --workspace
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --check
+.\build.ps1                # release build -> build/bin/workspace-manager.exe
 ```
 
-`.\build.ps1` produces the whole kit in `build/bin`:
-
-| File | What it is |
-|---|---|
-| `workspace-manager.exe` | GUI by default; `mcp` for agents; `daemon` for the shared backend |
-
-From `frontend/` (run `bun install` once):
-
-| Script | What it does |
-|---|---|
-| `bun run dev` | Start the Vite dev server |
-| `bun run build` | Build the frontend for production |
-| `bun run lint` | Lint the frontend |
-| `bun run typecheck` | Type-check with `tsc` |
-
-Schema or query changes: edit `daemon/db/schema.sql` or `daemon/db/queries.sql`,
-then run `sqlc generate` from the repo root.
+`workspace-manager.exe` is the GUI by default; `mcp` serves agents over stdio;
+`daemon` runs the shared backend. Set `WM_DATA_DIR` to use a throwaway data
+folder and `WM_DAEMON` to start another executable as the daemon. The Windows
+installer is built from `build/windows/installer` (see `build/README.md`).
 
 ---
 
 <div align="center">
 
-<sub>Built with 🐹 Go and ⚛️ React, shipped as a desktop app, a daemon, and an MCP server.</sub>
+<sub>Built with 🦀 Rust and GPUI, shipped as a desktop app, a daemon, and an MCP server.</sub>
 
 </div>

@@ -1,97 +1,70 @@
 # Architecture map
 
 Workspace Manager has one owner of persistent data and running processes: the
-`workspace-manager daemon` process. Desktop, editor and agent clients reach it through the same RPC
-contract. Start with the directory that owns the behavior you want to change.
+`workspace-manager daemon` process. Desktop, editor and agent clients reach it
+through the same RPC contract. Start with the crate that owns the behavior you
+want to change.
 
 ## Where to look
 
 | Responsibility | Source |
 |---|---|
-| Desktop startup | `main.go` |
-| Desktop connection, events and bound methods | `gui/` |
-| Git and worktree operations | `gui/git/` |
-| React UI and host adapter | `frontend/components/`, `frontend/hooks/`, `frontend/host.ts` |
-| Daemon startup and connection lifecycle | `daemon/start.go`, `daemon/` |
-| RPC permissions, parameter decoding and private-value filtering | `daemon/handlers/` |
-| Validation, data writes and change notifications | `daemon/ops/` |
-| Running apps, terminals, templates and blueprints | `daemon/services/` |
-| Persistence, upgrades and typed repository helpers | `daemon/db/` |
-| Method registry, payloads and events | `shared/api/` |
-| RPC transport and client startup/handshake | `shared/rpc/`, `shared/client/` |
-| Operating-system integration | `shared/native/` |
-| Agent tool definitions and stdio MCP protocol | `mcp/` |
+| Mode dispatch, Windows resources, console attach | `crates/workspace-manager` |
+| Desktop connection, events, typed daemon calls | `crates/wm-gui/src/link.rs`, `api.rs`, `state/` |
+| Desktop UI (shell, panels, theme, terminal) | `crates/wm-gui/src/shell`, `panels`, `ui`, `terminal_view.rs` |
+| Git and worktree operations | `crates/wm-git` |
+| Daemon startup and connection lifecycle | `crates/wm-daemon/src/lifecycle.rs` |
+| RPC permissions, parameter decoding and private-value filtering | `crates/wm-daemon/src/handlers/` |
+| Validation, data writes and change notifications | `crates/wm-daemon/src/ops/` |
+| Running apps, terminals, templates and blueprints | `crates/wm-services` |
+| Persistence, upgrades and repositories | `crates/wm-db` |
+| Method registry, payloads and events | `crates/wm-api` |
+| RPC transport and client startup/handshake | `crates/wm-rpc` |
+| Operating-system integration | `crates/wm-native` |
+| Agent tool definitions and stdio MCP protocol | `crates/wm-mcp` |
 
 ## Follow a request
 
-For a desktop data operation, follow the frontend API adapter to `gui/bind.go`,
-then the daemon handler, operation/service and database helper. MCP tools and
-editor clients call daemon methods directly. Only the daemon opens SQLite, after acquiring the data-folder singleton lock.
-The GUI and each stdio MCP client run as separate processes from the same executable.
+For a desktop data operation, follow the typed call in `wm-gui/src/api.rs` to
+the daemon handler, the operation or service, and the repository function. MCP
+tools and editor clients call daemon methods directly. Only the daemon opens
+SQLite, after acquiring the data-folder singleton lock. The GUI and each stdio
+MCP client run as separate processes from the same executable.
 
 Operations publish `dataChanged` after writes. Runner and blueprint services
-publish their own events. The desktop relays these to the frontend; editor
-clients subscribe through their own connections.
+publish their own events. The GUI's link maps these to UI events; editor clients
+subscribe through their own connections.
 
-## Database files
+## Database
 
-`schema.sql` and `queries.sql` are the sqlc inputs. `db.go`, `models.go` and
-`queries.sql.go` are generated; their size is not a reason to split them by hand.
-`schema.go` contains explicit upgrades for existing databases.
+`crates/wm-db/schema.sql` creates missing tables at every startup;
+`schema.rs` holds explicit upgrades for existing databases (including the
+named-run migration). Row models are in `models.rs`, the raw statements in
+`queries.rs`, and the domain functions in `repo/` (workspaces, apps, config sets,
+env vars, run configs, templates, ready URLs, settings, worktree links, config
+copy). Workspace logos are files handled by `logos.rs`.
 
-Handwritten `repo_<domain>.go` files keep row conversions next to the operations
-that use them: workspaces, apps, config sets, env vars, run configs, templates,
-ready URLs, settings and worktree links. `repo_config_copy.go` owns copying
-between config sets. `values.go` holds the shared SQLite boolean conversion.
-`blueprints.go` already groups blueprint persistence separately.
+## MCP crate
 
-These files share the existing `db` package and `DB` receiver. Moving between
-domains does not require a new interface or another persistence layer.
+`lib.rs` starts the stdio server; `server.rs` is the JSON-RPC layer;
+`daemon.rs` holds the daemon connection and reference resolution. Each
+`tools/<domain>.rs` owns that tool's schema and handler together; `tools/mod.rs`
+has the registry and the schema builders. Permissions stay enforced by the
+daemon and the method registry.
 
-## MCP files
+## GUI crate
 
-The root `main.go` dispatches modes; `mcp/main.go` and `mcp/mcp.go` handle MCP startup and the stdio protocol. `daemon.go` holds
-the daemon connection, argument helpers and reference resolution. `tools.go`
-defines the tool type, schema builders and the explicit tool registry.
-
-Each `tools_<domain>.go` owns that tool's schema and handler together. Config
-selection helpers live with the config tool; blueprint resolution lives with
-the blueprint tool. Add a tool to `allTools` to expose it. Permissions remain
-enforced by the daemon and the method registry.
-
-## Frontend feature modules
-
-`components/git-panel.tsx` composes the Git feature. Its implementation lives
-under `components/git/`:
-
-- `use-git-panel.ts` owns loading, actions, selections and derived state. The
-  panel calls it once; child views share that same state and action results.
-- `worktrees-section.tsx` and `branches-section.tsx` render their respective
-  lists and controls. Their model types declare the state and actions they use.
-- `git-dialogs.tsx` connects that state to the focused dialog components.
-  Creation, shared links, conflict resolution and deletion each have named files.
-- `date-range-filter.tsx`, `list-actions.tsx` and `worktree-links.ts` keep the
-  feature's date control, list controls and shared-path reporting together.
-
-The public `GitPanel` import and its props stay the same. Views import the
-controller's model as a type, so the controller has no runtime dependency on
-the views. Dialogs stay mounted across ordinary reloads to preserve their form
-state and existing reset behavior.
-
-`components/config-sets/` holds copy selection types and transformations,
-the category selector and the tabbed parts selector. `config-set-switcher.tsx`
-owns the config-set actions and composes those selectors.
-
-`components/env-vars/` holds the editable variable row and the read-only shared
-row. `env-vars-panel.tsx` owns fetching, filtering, imports and panel actions.
-Row edits remain local to the row, so refreshing the list keeps unsaved edits.
+`shell/` composes the window (sidebar, workspace and app pages, palette,
+settings); `panels/` holds one module per feature (run, config sets, env vars,
+templates, git, notes, ports, ready URLs, blueprints, notifications, shortcuts,
+terminal). `ui/` has the theme and fonts. `PANELS.md` is the guide for adding a
+panel and `PARITY.md` records what differs from the earlier React app.
 
 ## Keeping changes readable
 
 Split files at a responsibility boundary: an independent dialog, a domain's
 repository operations or a tool handler. Keep small helpers with their caller
-unless several domains need them. Avoid creating a package merely to reduce a
-file's line count. Preserve existing API signatures, events, validation and
-transaction boundaries during structural changes.
+unless several domains need them. Preserve existing API signatures, events,
+validation and transaction boundaries during structural changes.
 
-See `AGENTS.md` for the detailed contracts and required generation commands.
+See `AGENTS.md` for the detailed contracts and commands.
