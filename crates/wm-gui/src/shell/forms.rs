@@ -80,9 +80,19 @@ pub fn open(
             }
             true
         }
-        DialogKind::ExportWorkspace
-        | DialogKind::ImportWorkspace
-        | DialogKind::NewAppFromBlueprint
+        DialogKind::ExportWorkspace => {
+            let ws = workspace_id.and_then(|id| stores.workspaces.read(cx).get(id).cloned());
+            match ws {
+                Some(ws) => crate::transfer::open_export(ws, stores, window, cx),
+                None => return false,
+            }
+            true
+        }
+        DialogKind::ImportWorkspace => {
+            crate::transfer::open_import(stores, window, cx);
+            true
+        }
+        DialogKind::NewAppFromBlueprint
         | DialogKind::SharedConfig => false,
     }
 }

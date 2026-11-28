@@ -6,8 +6,10 @@ mod app_detail;
 mod forms;
 mod open_buttons;
 mod palette;
+mod run_options;
 mod settings_dialog;
 mod sidebar;
+mod sidebar_rail;
 mod status;
 mod workspace_detail;
 
@@ -457,7 +459,6 @@ impl Focusable for Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let collapsed = self.stores.local.read(cx).state.sidebar_collapsed;
         let header = self.header(cx);
         let content = self.content(cx);
         let sidebar = self.sidebar.clone();
@@ -475,7 +476,7 @@ impl Render for Shell {
             .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
                 this.stores.drop_paths(paths.paths().to_vec(), cx)
             }))
-            .when(!collapsed, |d| d.child(sidebar))
+            .child(sidebar)
             .child(
                 v_flex()
                     .flex_1()

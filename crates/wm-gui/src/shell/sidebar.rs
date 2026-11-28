@@ -421,6 +421,9 @@ fn move_by(stores: &Stores, id: i64, delta: isize, cx: &mut gpui::App) {
 impl Render for Sidebar {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let stores = self.stores.clone();
+        if stores.local.read(cx).state.sidebar_collapsed {
+            return super::sidebar_rail::render(stores, cx).into_any_element();
+        }
         let theme = cx.theme().clone();
         let dark = theme.is_dark();
         let list = stores.workspaces.read(cx).ordered();
@@ -582,5 +585,6 @@ impl Render for Sidebar {
                         },
                     )),
             )
+            .into_any_element()
     }
 }

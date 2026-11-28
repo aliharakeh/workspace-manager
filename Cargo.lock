@@ -8509,6 +8509,7 @@ dependencies = [
  "gpui-kit-assets",
  "gpui-pre",
  "gpui-pre-platform",
+ "image",
  "serde",
  "serde_json",
  "tempfile",

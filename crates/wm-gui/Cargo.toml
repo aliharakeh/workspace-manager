@@ -22,6 +22,8 @@ alacritty_terminal = "=0.26.0"
 # this gpui generation; `application()` picks it for the host OS.
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["font-kit"] }
 futures = "0.3"
+# Scales uploaded workspace logos to 128x128 (the version gpui already uses).
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif"] }
 # Bundled Lucide icons (the same package gpui-component uses).
 gpui-kit-assets = "=0.11.0"
 
