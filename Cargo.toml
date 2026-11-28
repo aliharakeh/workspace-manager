@@ -19,6 +19,15 @@ tempfile = "3"
 rusqlite = { version = "0.43", features = ["bundled"] }
 wm-api = { path = "crates/wm-api" }
 
+# Full debug info made the debug target folder huge (GPUI is large and each
+# test/run/clippy configuration keeps its own copy). Line tables keep
+# file:line in panics and backtraces for our crates; dependencies get none.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 lto = true
 codegen-units = 1

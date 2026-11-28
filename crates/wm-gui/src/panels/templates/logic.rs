@@ -21,36 +21,84 @@ pub fn matches_query(file_path: &str, query: &str) -> bool {
     file_path.to_lowercase().contains(&q) || file_name(file_path).to_lowercase().contains(&q)
 }
 
-/// The editor's highlight language for a template's target file
-/// (`languageForPath`): by extension, falling back to Handlebars so `{{var}}`
-/// still stands out. The names are syntax tokens of the editor's grammar set.
+/// The highlight language of a file nobody recognised: no colors.
+pub const PLAIN_TEXT: &str = "text";
+
+/// The highlight language for a template's target file, used by both the
+/// editor and the preview. Every name is a token the editor's grammar set
+/// (syntect with bat's syntaxes) resolves; a test pins that. Unknown files
+/// are plain text — the set has no Handlebars grammar, so `{{var}}` is not
+/// colored on its own.
 pub fn language_for_path(file_path: &str) -> &'static str {
-    let name = file_path.rsplit(['/', '\\']).next().unwrap_or(file_path);
-    let Some(dot) = name.rfind('.') else {
-        return "handlebars";
+    let name = file_path
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(file_path)
+        .to_lowercase();
+    // Whole-name matches first: dotenv files (`.env`, `.env.local`,
+    // `prod.env`) and the build files that have no extension.
+    if name == ".env"
+        || name.starts_with(".env.")
+        || name.ends_with(".env")
+        || name == ".envrc"
+        || name == ".flaskenv"
+    {
+        return "env";
+    }
+    match name.as_str() {
+        "dockerfile" | "containerfile" => return "dockerfile",
+        "makefile" | "gnumakefile" => return "Makefile",
+        ".gitignore" | ".dockerignore" | ".npmignore" | ".prettierignore" | ".eslintignore" => {
+            return "gitignore";
+        }
+        ".npmrc" | ".yarnrc" | ".editorconfig" | ".gitconfig" => return "ini",
+        _ => {}
+    }
+    if name.starts_with("dockerfile.") || name.ends_with(".dockerfile") {
+        return "dockerfile";
+    }
+    let Some(dot) = name.rfind('.').filter(|&d| d > 0) else {
+        return PLAIN_TEXT;
     };
-    match name[dot + 1..].to_lowercase().as_str() {
-        "ts" => "ts",
+    match &name[dot + 1..] {
+        "ts" | "mts" | "cts" => "ts",
         "tsx" => "tsx",
-        "js" | "mjs" | "cjs" => "js",
-        "jsx" => "jsx",
-        "json" => "json",
-        "html" | "htm" | "vue" | "svelte" => "html",
-        "xml" => "xml",
-        "hbs" | "handlebars" => "handlebars",
-        "css" | "less" => "css",
-        "scss" | "sass" => "scss",
-        "java" => "java",
-        "py" => "py",
+        // The set's JavaScript grammar also covers JSX.
+        "js" | "mjs" | "cjs" | "jsx" => "js",
+        "json" | "jsonc" | "json5" => "json",
+        "html" | "htm" => "html",
+        "vue" => "vue",
+        "svelte" => "svelte",
+        "xml" | "xaml" | "csproj" | "props" | "targets" | "config" | "plist" | "svg" => "xml",
+        "css" => "css",
+        "scss" => "scss",
+        "sass" => "sass",
+        "less" => "less",
+        "toml" => "toml",
+        "ini" | "cfg" | "conf" => "ini",
+        "properties" => "properties",
         "yaml" | "yml" => "yaml",
-        "md" | "markdown" => "md",
+        "md" | "markdown" | "mdx" => "md",
         "sh" | "bash" | "zsh" => "bash",
+        "bat" | "cmd" => "bat",
         "sql" => "sql",
+        "graphql" | "gql" => "graphql",
+        "tf" | "tfvars" | "hcl" => "tf",
+        "java" => "java",
+        "kt" | "kts" => "kt",
+        "gradle" => "gradle",
+        "py" => "py",
         "rb" => "rb",
         "go" => "go",
         "rs" => "rs",
         "php" => "php",
-        _ => "handlebars",
+        "cs" => "cs",
+        "c" => "c",
+        "cpp" | "cc" | "hpp" => "cpp",
+        "swift" => "swift",
+        "dart" => "dart",
+        "lua" => "lua",
+        _ => PLAIN_TEXT,
     }
 }
 
@@ -108,17 +156,56 @@ mod tests {
     fn language_follows_the_extension() {
         assert_eq!(language_for_path("a/b/main.rs"), "rs");
         assert_eq!(language_for_path("a/b/conf.YML"), "yaml");
-        assert_eq!(language_for_path("a\\b\\page.vue"), "html");
+        assert_eq!(language_for_path("a\\b\\page.vue"), "vue");
         assert_eq!(language_for_path("script.mjs"), "js");
+        assert_eq!(language_for_path("Cargo.toml"), "toml");
+        assert_eq!(language_for_path("app/web.config"), "xml");
     }
 
     #[test]
-    fn language_falls_back_to_handlebars() {
-        assert_eq!(language_for_path("Dockerfile"), "handlebars");
-        assert_eq!(language_for_path(".env"), "handlebars");
-        assert_eq!(language_for_path("notes.unknown"), "handlebars");
+    fn language_recognises_whole_file_names() {
+        for env in [".env", "src/.env", ".env.local", ".ENV.Production", "prod.env"] {
+            assert_eq!(language_for_path(env), "env", "{env}");
+        }
+        assert_eq!(language_for_path("Dockerfile"), "dockerfile");
+        assert_eq!(language_for_path("docker/Dockerfile.dev"), "dockerfile");
         // A dot in a directory does not count as an extension.
-        assert_eq!(language_for_path("a.b/Makefile"), "handlebars");
+        assert_eq!(language_for_path("a.b/Makefile"), "Makefile");
+        assert_eq!(language_for_path(".gitignore"), "gitignore");
+        assert_eq!(language_for_path(".npmrc"), "ini");
+    }
+
+    #[test]
+    fn unknown_files_are_plain_text() {
+        assert_eq!(language_for_path("notes.unknown"), PLAIN_TEXT);
+        assert_eq!(language_for_path("LICENSE"), PLAIN_TEXT);
+        assert_eq!(language_for_path(".hidden"), PLAIN_TEXT);
+        assert_eq!(language_for_path("a.b/README"), PLAIN_TEXT);
+    }
+
+    /// Every language the mapping can return is one the editor's grammar set
+    /// knows (gpui-component looks languages up with `find_syntax_by_token`
+    /// in two-face's set), so no template silently loses its highlighting.
+    #[test]
+    fn every_language_has_a_grammar() {
+        let syntaxes = two_face::syntax::extra_newlines();
+        let samples = [
+            ".env", "Dockerfile", "Makefile", ".gitignore", ".npmrc", "a.ts", "a.mts", "a.tsx",
+            "a.js", "a.jsx", "a.json", "a.jsonc", "a.html", "a.vue", "a.svelte", "a.xml",
+            "a.css", "a.scss", "a.sass", "a.less", "a.toml", "a.ini", "a.properties", "a.yml",
+            "a.md", "a.sh", "a.bat", "a.sql", "a.graphql", "a.tf", "a.java", "a.kt",
+            "a.gradle", "a.py", "a.rb", "a.go", "a.rs", "a.php", "a.cs", "a.c", "a.cpp",
+            "a.swift", "a.dart", "a.lua",
+        ];
+        for path in samples {
+            let language = language_for_path(path);
+            assert_ne!(language, PLAIN_TEXT, "{path}");
+            let syntax = syntaxes.find_syntax_by_token(language);
+            assert!(
+                syntax.is_some_and(|s| s.name != "Plain Text"),
+                "{path} -> {language} has no grammar"
+            );
+        }
     }
 
     #[test]

@@ -44,6 +44,8 @@ pub struct TemplateItem {
     app_id: i64,
     pub template: Template,
     editor: Entity<EditorState>,
+    /// The rendered preview, read-only and highlighted like the editor.
+    preview_editor: Entity<EditorState>,
     open: bool,
     mode: Mode,
     preview: Preview,
@@ -72,6 +74,11 @@ impl TemplateItem {
                 .language(language)
                 .default_value(content)
         });
+        let preview_editor = cx.new(|cx| {
+            let mut state = EditorState::new(window, cx).language(language);
+            state.set_readonly(true, cx);
+            state
+        });
         // Typing changes the dirty flag and invalidates the preview.
         let subs = vec![cx.subscribe(&editor, |this, _, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::Change) {
@@ -84,6 +91,7 @@ impl TemplateItem {
             app_id,
             template,
             editor,
+            preview_editor,
             open,
             mode: Mode::Edit,
             preview: Preview::None,
@@ -114,8 +122,13 @@ impl TemplateItem {
     }
 
     #[cfg(test)]
-    pub fn preview_for_test(&mut self, cx: &mut Context<Self>) {
-        self.set_mode(Mode::Preview, cx);
+    pub fn preview_for_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_mode(Mode::Preview, window, cx);
+    }
+
+    #[cfg(test)]
+    pub fn preview_editor_text(&self, cx: &gpui::App) -> String {
+        self.preview_editor.read(cx).value().to_string()
     }
 
     fn content(&self, cx: &gpui::App) -> String {
@@ -147,21 +160,26 @@ impl TemplateItem {
         cx.notify();
     }
 
-    fn request_preview(&mut self, cx: &mut Context<Self>) {
+    fn request_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.preview = Preview::Loading;
         self.preview_seq += 1;
         let seq = self.preview_seq;
         let content = self.content(cx);
         let api = self.stores.api.clone();
         let set = self.template.config_set_id;
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let result = api.templates().render(set, &content).await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 if this.preview_seq != seq {
                     return;
                 }
                 this.preview = match result {
-                    Ok(r) => Preview::Ok(r.content),
+                    Ok(r) => {
+                        let text = r.content.clone();
+                        this.preview_editor
+                            .update(cx, |e, cx| e.set_value(text, window, cx));
+                        Preview::Ok(r.content)
+                    }
                     Err(e) => Preview::Err(e.message),
                 };
                 cx.notify();
@@ -171,10 +189,10 @@ impl TemplateItem {
         cx.notify();
     }
 
-    fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
+    fn set_mode(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
         self.mode = mode;
         if mode == Mode::Preview && self.preview == Preview::None {
-            self.request_preview(cx);
+            self.request_preview(window, cx);
         }
         cx.notify();
     }
@@ -376,6 +394,18 @@ impl Render for TemplateItem {
                         .text_color(theme.danger)
                         .child(SharedString::from(msg.clone()))
                         .into_any_element(),
+                    Preview::Ok(s) if !s.is_empty() => div()
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(theme.muted.opacity(0.4))
+                        .overflow_hidden()
+                        .child(
+                            crate::ui::Editor::new(&self.preview_editor)
+                                .h(px(logic::editor_height(s.split('\n').count())))
+                                .appearance(false),
+                        )
+                        .into_any_element(),
                     other => {
                         let text = match other {
                             Preview::Ok(s) => logic::preview_text(s).to_string(),
@@ -435,8 +465,8 @@ impl Render for TemplateItem {
                                                 .icon(IconName::Pencil)
                                                 .label("Edit")
                                                 .selected(self.mode == Mode::Edit)
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.set_mode(Mode::Edit, cx)
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.set_mode(Mode::Edit, window, cx)
                                                 })),
                                         )
                                         .child(
@@ -446,8 +476,8 @@ impl Render for TemplateItem {
                                                 .icon(IconName::Eye)
                                                 .label("Preview")
                                                 .selected(self.mode == Mode::Preview)
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.set_mode(Mode::Preview, cx)
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.set_mode(Mode::Preview, window, cx)
                                                 })),
                                         ),
                                 ),

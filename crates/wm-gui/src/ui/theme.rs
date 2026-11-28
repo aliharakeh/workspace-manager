@@ -319,7 +319,83 @@ fn theme_config(dark: bool) -> serde_json::Value {
             "drop_target.background": accent.with_alpha(0.6).hex(),
             "switch.background": hex(t("input")),
             "scrollbar.thumb.background": hex(t("muted-foreground")),
+        },
+        // Without a `highlight` section gpui-component keeps its startup
+        // highlight theme (its default light one) in both modes, so the code
+        // editors need their own per mode. The editor background is left out:
+        // it falls back to the input background like every other field.
+        "highlight": { "syntax": syntax_colors(dark) },
+    })
+}
+
+/// Code colors for the editors (template editor and preview): GitHub's
+/// Primer light and dark syntax palettes, which are made for white and
+/// near-black neutral backgrounds like ours. The names are the highlight
+/// names gpui-component maps grammar scopes onto; a dotted name with no entry
+/// falls back to its first segment (`comment.doc` to `comment`).
+fn syntax_colors(dark: bool) -> serde_json::Value {
+    struct Palette {
+        comment: &'static str,
+        keyword: &'static str,
+        string: &'static str,
+        escape: &'static str,
+        constant: &'static str,
+        function: &'static str,
+        type_: &'static str,
+        tag: &'static str,
+    }
+    let p = if dark {
+        Palette {
+            comment: "#8b949e",
+            keyword: "#ff7b72",
+            string: "#a5d6ff",
+            escape: "#7ee787",
+            constant: "#79c0ff",
+            function: "#d2a8ff",
+            type_: "#ffa657",
+            tag: "#7ee787",
         }
+    } else {
+        Palette {
+            comment: "#6e7781",
+            keyword: "#cf222e",
+            string: "#0a3069",
+            escape: "#116329",
+            constant: "#0550ae",
+            function: "#8250df",
+            type_: "#953800",
+            tag: "#116329",
+        }
+    };
+    let c = |color: &str| serde_json::json!({ "color": color });
+    serde_json::json!({
+        "comment": { "color": p.comment, "font_style": "italic" },
+        "keyword": c(p.keyword),
+        "operator": c(p.keyword),
+        "preproc": c(p.keyword),
+        "string": c(p.string),
+        "string.escape": c(p.escape),
+        "string.regex": c(p.escape),
+        "string.special": c(p.escape),
+        "text.literal": c(p.string),
+        "text.code.span": c(p.string),
+        "link_uri": { "color": p.string, "font_style": "italic" },
+        "number": c(p.constant),
+        "boolean": c(p.constant),
+        "constant": c(p.constant),
+        "attribute": c(p.constant),
+        "property": c(p.constant),
+        "variable.special": c(p.constant),
+        "title": { "color": p.constant, "font_weight": 600 },
+        "function": c(p.function),
+        "constructor": c(p.function),
+        "type": c(p.type_),
+        "label": c(p.type_),
+        // Dotenv keys and other assigned names: they carry the template.
+        "variable": c(p.type_),
+        "tag": c(p.tag),
+        "emphasis": { "font_style": "italic" },
+        "emphasis.strong": { "font_weight": 700 },
     })
 }
 
@@ -439,6 +515,44 @@ mod tests {
         assert!(set.themes[1].mode.is_dark());
         assert_eq!(set.themes[0].radius, Some(RADIUS));
         assert!(set.themes[1].colors.background.is_some());
+    }
+
+    /// The code editors follow the mode: each theme carries its own syntax
+    /// colors, and switching modes swaps them (without a `highlight` section
+    /// gpui-component kept its light ones in dark mode).
+    #[gpui::test]
+    fn code_colors_follow_the_mode(cx: &mut gpui::TestAppContext) {
+        let keyword = |cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                let theme = Theme::global(cx);
+                let style = theme.highlight_theme.style("keyword").expect("keyword");
+                (
+                    theme.highlight_theme.appearance,
+                    style.color.expect("color"),
+                )
+            })
+        };
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            install(cx);
+            Theme::change(ThemeMode::Dark, None, cx);
+        });
+        let (mode, dark) = keyword(cx);
+        assert!(mode.is_dark());
+        assert_eq!(dark, parse_color("#ff7b72").unwrap().to_hsla());
+        // A dotted name without its own entry uses its first segment.
+        cx.update(|cx| {
+            let theme = Theme::global(cx);
+            assert_eq!(
+                theme.highlight_theme.style("comment.doc"),
+                theme.highlight_theme.style("comment")
+            );
+        });
+
+        cx.update(|cx| Theme::change(ThemeMode::Light, None, cx));
+        let (mode, light) = keyword(cx);
+        assert!(!mode.is_dark());
+        assert_eq!(light, parse_color("#cf222e").unwrap().to_hsla());
     }
 
     #[test]

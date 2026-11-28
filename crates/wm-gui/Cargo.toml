@@ -32,4 +32,7 @@ gpui-kit-assets = "=0.11.0"
 
 [dev-dependencies]
 tempfile.workspace = true
+# The grammar set gpui-component's `syntect` highlighter uses; a test checks
+# the template languages against it.
+two-face = { version = "0.4.5", default-features = false, features = ["syntect-fancy"] }
 gpui = { package = "gpui-pre", version = "=0.3.14", features = ["test-support"] }

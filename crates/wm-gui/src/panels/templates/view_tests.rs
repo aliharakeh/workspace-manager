@@ -83,10 +83,18 @@ async fn lists_edits_previews_and_saves(cx: &mut TestAppContext) {
     item.read_with(cx, |i, cx| assert!(!i.is_dirty(cx)));
 
     // Preview asks the daemon to render the draft with the template's config set.
-    item.update(cx, |i, cx| i.preview_for_test(cx));
+    window
+        .update(cx, |_, window, cx| {
+            item.update(cx, |i, cx| i.preview_for_test(window, cx))
+        })
+        .unwrap();
     cx.run_until_parked();
-    let calls = calls.lock().unwrap();
-    let render = calls.iter().find(|(m, _)| m == "templates.render").unwrap();
-    assert_eq!(render.1["config_set_id"], 5);
-    assert_eq!(render.1["content"], "A={{A}}\nB=2");
+    {
+        let calls = calls.lock().unwrap();
+        let render = calls.iter().find(|(m, _)| m == "templates.render").unwrap();
+        assert_eq!(render.1["config_set_id"], 5);
+        assert_eq!(render.1["content"], "A={{A}}\nB=2");
+    }
+    // The rendered text lands in the read-only, highlighted preview editor.
+    item.read_with(cx, |i, cx| assert_eq!(i.preview_editor_text(cx), "A=1"));
 }

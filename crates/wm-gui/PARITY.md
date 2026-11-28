@@ -35,7 +35,7 @@ Status: `done` = present, `partial` = present with a known difference,
 | Env: link shared variables / change set | done | Opens `link_shared`; reloads on success. |
 | Shared config dialog: sets, variables, options, env script editor | done | Options reuse the env options dialog (`sharedVars.update`). |
 | Env import "no template" toast is a warning | done | |
-| Templates: list, editor with highlight, preview, private, reload | done | Preview is not refreshed when env vars change while open. |
+| Templates: list, editor and preview with highlight (light/dark), private, reload | done | Preview is not refreshed when env vars change while open. |
 | Run config: list, editor, commands, package.json, Save & run | done | Name inputs have no 128 char limit. |
 | Config sets: switcher, compare, copy-into, parts picker, picker | done | Compare values are not wrapped/scrolled; "armed" replace does not disarm on blur; Escape in inline shared-config inputs closes the dialog. |
 | Notes: cards, markdown, checklists, images | done | Plus paste, which React lacks. |
