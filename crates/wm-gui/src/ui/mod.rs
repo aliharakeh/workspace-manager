@@ -14,6 +14,7 @@
 //! `use crate::ui::prelude::*;` brings in everything a panel typically needs.
 
 pub mod dialogs;
+pub mod inputs;
 pub mod theme;
 mod widgets;
 

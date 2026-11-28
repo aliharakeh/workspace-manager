@@ -1,0 +1,13 @@
+[package]
+name = "wm-git"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+wm-api.workspace = true
+wm-native = { path = "../wm-native" }
+same-file = "1"
+dunce = "1"
+
+[dev-dependencies]
+tempfile.workspace = true
