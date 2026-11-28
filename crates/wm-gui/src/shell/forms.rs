@@ -80,10 +80,13 @@ pub fn open(
             }
             true
         }
+        DialogKind::SharedConfig => match workspace_id {
+            Some(ws) => crate::panels::config_sets::shared_config::open_shared_config(stores, ws, window, cx),
+            None => false,
+        },
         DialogKind::ExportWorkspace
         | DialogKind::ImportWorkspace
-        | DialogKind::NewAppFromBlueprint
-        | DialogKind::SharedConfig => false,
+        | DialogKind::NewAppFromBlueprint => false,
     }
 }
 

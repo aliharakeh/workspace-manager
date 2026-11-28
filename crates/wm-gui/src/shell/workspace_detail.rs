@@ -463,15 +463,10 @@ impl WorkspaceDetail {
                     .gap_2()
                     .border_t_1()
                     .border_color(theme.border)
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .truncate()
-                            .child(SharedString::from(
-                                app.active_config_set_name.clone().unwrap_or_default(),
-                            )),
-                    )
+                    .child(crate::panels::config_sets::picker::ConfigSetPickerView::new(
+                        stores.clone(),
+                        app_id,
+                    ))
                     .child(
                         RunControls::new(format!("card-run-{app_id}"), app_id)
                             .variant(RunVariant::Icon),
