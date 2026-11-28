@@ -1,5 +1,5 @@
-//! Opens a database written by the **Go** daemon (see
-//! `examples/make_go_fixture.rs`) and compares what wm-db reads with what the
+//! Opens a database written by the **Go** daemon (recorded once, kept as
+//! `fixtures/go-current.db`) and compares what wm-db reads with what the
 //! Go daemon answered over RPC when the fixture was made
 //! (`fixtures/go-current.expected.json`).
 

@@ -11,7 +11,7 @@ use rusqlite::Connection;
 use std::path::Path;
 
 /// The same file sqlc reads. It moves into this crate at cutover.
-pub const SCHEMA_SQL: &str = include_str!("../../../daemon/db/schema.sql");
+pub const SCHEMA_SQL: &str = include_str!("../schema.sql");
 
 /// Port of `applySchema`.
 pub fn apply(conn: &Connection, data_dir: &Path) -> Result<()> {

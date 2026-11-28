@@ -1,6 +1,7 @@
-//! Drift guard: every payload type must read and write the JSON the Go
-//! implementation produces. The fixtures in `testdata/contract` are written by
-//! `WM_WRITE_CONTRACT=1 go test ./shared/api/types -run Contract`.
+//! Drift guard: every payload type must read and write the JSON the original
+//! Go implementation produced. The fixtures in `tests/fixtures/contract` are
+//! static files recorded from that implementation; edit them by hand only when
+//! the contract itself changes.
 //!
 //! Known, intended difference: Go writes a nil slice or map as `null`; Rust
 //! always writes `[]`/`{}`. Comparison treats `null` on the Go side as equal to
@@ -17,16 +18,14 @@ use wm_api::{ClientInfo, DataChanged, Endpoint, Event, ServerInfo, SubscribeInpu
 
 fn dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-        .join("testdata")
+        .join("tests")
+        .join("fixtures")
         .join("contract")
 }
 
 fn read(file: &str) -> Value {
     let path = dir().join(file);
-    let text = std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("{}: {e} (run the Go fixture test)", path.display()));
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     serde_json::from_str(&text).unwrap_or_else(|e| panic!("{file}: {e}"))
 }
 
@@ -212,7 +211,7 @@ fn every_fixture_round_trips() {
 #[test]
 fn fixtures_and_types_cover_each_other() {
     let mut on_disk = BTreeSet::new();
-    for entry in std::fs::read_dir(dir()).expect("testdata/contract exists") {
+    for entry in std::fs::read_dir(dir()).expect("tests/fixtures/contract exists") {
         let name = entry.unwrap().file_name().to_string_lossy().into_owned();
         if let Some(base) = name.strip_suffix(".zero.json") {
             on_disk.insert(base.to_string());

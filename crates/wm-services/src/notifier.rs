@@ -111,19 +111,27 @@ mod tests {
         }
     }
 
-    /// The keys must match `frontend/lib/notifications.ts`.
+    /// The keys are stored in the user's database and mirrored by the GUI
+    /// (`wm-gui/src/state/settings.rs`); they must never change.
     #[test]
-    fn keys_match_the_frontend() {
-        let ts = include_str!("../../../frontend/lib/notifications.ts");
-        for key in [
-            NOTIFY_KEY_ENABLED,
-            NOTIFY_KEY_READY,
-            NOTIFY_KEY_FINISHED,
-            NOTIFY_KEY_ERROR,
-            NOTIFY_KEY_IDLE,
-            NOTIFY_KEY_IDLE_SECS,
-        ] {
-            assert!(ts.contains(key), "{key} missing from notifications.ts");
-        }
+    fn keys_are_stable() {
+        assert_eq!(
+            [
+                NOTIFY_KEY_ENABLED,
+                NOTIFY_KEY_READY,
+                NOTIFY_KEY_FINISHED,
+                NOTIFY_KEY_ERROR,
+                NOTIFY_KEY_IDLE,
+                NOTIFY_KEY_IDLE_SECS,
+            ],
+            [
+                "notifications.enabled",
+                "notifications.on_ready",
+                "notifications.on_finished",
+                "notifications.on_error",
+                "notifications.on_idle",
+                "notifications.idle_seconds",
+            ]
+        );
     }
 }

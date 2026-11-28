@@ -25,7 +25,7 @@ async fn session(lines: &[&str]) -> Vec<Value> {
     out
 }
 
-/// Fixture: the Go server's reply to `tools/list` (`go run . mcp`).
+/// Fixture: the original Go server's reply to `tools/list`.
 #[tokio::test]
 async fn tools_list_matches_go_snapshot() {
     let golden: Value = serde_json::from_str(include_str!("fixtures/tools_list.json")).unwrap();
