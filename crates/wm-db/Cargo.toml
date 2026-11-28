@@ -1,0 +1,17 @@
+[package]
+name = "wm-db"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+wm-api.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+base64.workspace = true
+tempfile.workspace = true
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif"] }
+
+[dev-dependencies]
+wm-rpc = { path = "../wm-rpc" }
+tokio.workspace = true

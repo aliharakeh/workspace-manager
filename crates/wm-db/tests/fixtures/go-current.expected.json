@@ -1,0 +1,439 @@
+{
+  "apps": {
+    "1": [
+      {
+        "active_config_set_id": 3,
+        "active_config_set_name": "Staging",
+        "created_at": "2026-11-28 02:23:39",
+        "exclude_from_start_all": false,
+        "id": 1,
+        "name": "web",
+        "project_path": "web",
+        "updated_at": "2026-11-28 02:23:39",
+        "workspace_id": 1
+      },
+      {
+        "active_config_set_id": 2,
+        "active_config_set_name": "Default",
+        "created_at": "2026-11-28 02:23:39",
+        "exclude_from_start_all": true,
+        "id": 2,
+        "name": "api",
+        "project_path": "api",
+        "updated_at": "2026-11-28 02:23:39",
+        "workspace_id": 1
+      }
+    ],
+    "2": []
+  },
+  "blueprints": [
+    {
+      "commands": [
+        {
+          "command": "bun install",
+          "label": "install"
+        }
+      ],
+      "create_folder": true,
+      "created_at": "2026-11-28 02:23:39",
+      "description": "Vite app",
+      "id": 1,
+      "name": "Vite",
+      "sample_name": "my-app",
+      "updated_at": "2026-11-28 02:23:39"
+    }
+  ],
+  "config_set_details": {
+    "1": {
+      "app_id": 1,
+      "build_config": null,
+      "created_at": "2026-11-28 02:23:39",
+      "dev_config": {
+        "commands": [
+          {
+            "command": "npm i",
+            "created_at": "2026-11-28 02:23:39",
+            "id": 1,
+            "label": "install",
+            "run_config_id": 1,
+            "sort_order": 0,
+            "updated_at": "2026-11-28 02:23:39"
+          },
+          {
+            "command": "npm run dev",
+            "created_at": "2026-11-28 02:23:39",
+            "id": 2,
+            "label": null,
+            "run_config_id": 1,
+            "sort_order": 1,
+            "updated_at": "2026-11-28 02:23:39"
+          }
+        ],
+        "config_set_id": 1,
+        "created_at": "2026-11-28 02:23:39",
+        "detect_ready": true,
+        "id": 1,
+        "kind": "dev",
+        "mode": "sequential",
+        "name": "Dev",
+        "updated_at": "2026-11-28 02:23:39"
+      },
+      "env_vars": [
+        {
+          "config_set_id": 1,
+          "created_at": "2026-11-28 02:23:39",
+          "id": 3,
+          "key": "MODE",
+          "options": [
+            {
+              "label": "dev",
+              "value": "development"
+            },
+            {
+              "label": "prod",
+              "value": "production"
+            }
+          ],
+          "private": false,
+          "selected": "prod",
+          "shared_var_id": null,
+          "updated_at": "2026-11-28 02:23:39",
+          "value": "production"
+        },
+        {
+          "config_set_id": 1,
+          "created_at": "2026-11-28 02:23:39",
+          "id": 1,
+          "key": "PORT",
+          "options": [],
+          "private": false,
+          "selected": "",
+          "shared_var_id": null,
+          "updated_at": "2026-11-28 02:23:39",
+          "value": "3000"
+        },
+        {
+          "config_set_id": 1,
+          "created_at": "2026-11-28 02:23:39",
+          "id": 2,
+          "key": "SECRET",
+          "options": [],
+          "private": true,
+          "selected": "",
+          "shared_var_id": null,
+          "updated_at": "2026-11-28 02:23:39",
+          "value": "s3cr<t>"
+        }
+      ],
+      "id": 1,
+      "name": "Default",
+      "prod_config": null,
+      "run_configs": [
+        {
+          "commands": [
+            {
+              "command": "npm i",
+              "created_at": "2026-11-28 02:23:39",
+              "id": 1,
+              "label": "install",
+              "run_config_id": 1,
+              "sort_order": 0,
+              "updated_at": "2026-11-28 02:23:39"
+            },
+            {
+              "command": "npm run dev",
+              "created_at": "2026-11-28 02:23:39",
+              "id": 2,
+              "label": null,
+              "run_config_id": 1,
+              "sort_order": 1,
+              "updated_at": "2026-11-28 02:23:39"
+            }
+          ],
+          "config_set_id": 1,
+          "created_at": "2026-11-28 02:23:39",
+          "detect_ready": true,
+          "id": 1,
+          "kind": "dev",
+          "mode": "sequential",
+          "name": "Dev",
+          "updated_at": "2026-11-28 02:23:39"
+        },
+        {
+          "commands": [
+            {
+              "command": "npm run lint",
+              "created_at": "2026-11-28 02:23:39",
+              "id": 3,
+              "label": null,
+              "run_config_id": 2,
+              "sort_order": 0,
+              "updated_at": "2026-11-28 02:23:39"
+            }
+          ],
+          "config_set_id": 1,
+          "created_at": "2026-11-28 02:23:39",
+          "detect_ready": false,
+          "id": 2,
+          "kind": "custom-checks",
+          "mode": "parallel",
+          "name": "Checks",
+          "updated_at": "2026-11-28 02:23:39"
+        }
+      ],
+      "setup_config": null,
+      "shared_set_id": null,
+      "shared_set_name": null,
+      "templates": [
+        {
+          "config_set_id": 1,
+          "content": "PORT={{PORT}}\n",
+          "created_at": "2026-11-28 02:23:39",
+          "file_path": ".env",
+          "id": 1,
+          "private": false,
+          "updated_at": "2026-11-28 02:23:39"
+        },
+        {
+          "config_set_id": 1,
+          "content": "{{SECRET}}",
+          "created_at": "2026-11-28 02:23:39",
+          "file_path": "secret.txt",
+          "id": 2,
+          "private": true,
+          "updated_at": "2026-11-28 02:23:39"
+        }
+      ],
+      "updated_at": "2026-11-28 02:23:39"
+    },
+    "2": {
+      "app_id": 2,
+      "build_config": null,
+      "created_at": "2026-11-28 02:23:39",
+      "dev_config": null,
+      "env_vars": [],
+      "id": 2,
+      "name": "Default",
+      "prod_config": null,
+      "run_configs": [],
+      "setup_config": null,
+      "shared_set_id": null,
+      "shared_set_name": null,
+      "templates": [],
+      "updated_at": "2026-11-28 02:23:39"
+    },
+    "3": {
+      "app_id": 1,
+      "build_config": null,
+      "created_at": "2026-11-28 02:23:39",
+      "dev_config": null,
+      "env_vars": [
+        {
+          "config_set_id": 3,
+          "created_at": "2026-11-28 02:23:39",
+          "id": 5,
+          "key": "API_URL",
+          "options": [],
+          "private": false,
+          "selected": "",
+          "shared_var_id": 1,
+          "updated_at": "2026-11-28 02:23:39",
+          "value": "https://example.test"
+        },
+        {
+          "config_set_id": 3,
+          "created_at": "2026-11-28 02:23:39",
+          "id": 4,
+          "key": "PORT",
+          "options": [],
+          "private": false,
+          "selected": "",
+          "shared_var_id": null,
+          "updated_at": "2026-11-28 02:23:39",
+          "value": "4000"
+        }
+      ],
+      "id": 3,
+      "name": "Staging",
+      "prod_config": null,
+      "run_configs": [],
+      "setup_config": null,
+      "shared_set_id": 1,
+      "shared_set_name": "Common",
+      "templates": [],
+      "updated_at": "2026-11-28 02:23:39"
+    }
+  },
+  "ready_url_patterns": [
+    {
+      "created_at": "2026-11-28 02:23:39",
+      "flags": "i",
+      "id": 1,
+      "key": "next-local",
+      "label": "Next.js Local",
+      "pattern": "-\\s*Local:\\s+(?<url>https?:\\/\\/\\S+)",
+      "sort_order": 0,
+      "updated_at": "2026-11-28 02:23:39"
+    },
+    {
+      "created_at": "2026-11-28 02:23:39",
+      "flags": "i",
+      "id": 2,
+      "key": "next-ready",
+      "label": "Next.js Ready",
+      "pattern": "\\bReady (?:in .+ )?on\\s+(?<url>https?:\\/\\/\\S+)",
+      "sort_order": 1,
+      "updated_at": "2026-11-28 02:23:39"
+    },
+    {
+      "created_at": "2026-11-28 02:23:39",
+      "flags": "i",
+      "id": 3,
+      "key": "dev-local",
+      "label": "Dev server Local",
+      "pattern": "\\bLocal:\\s+(?<url>https?:\\/\\/\\S+)",
+      "sort_order": 2,
+      "updated_at": "2026-11-28 02:23:39"
+    },
+    {
+      "created_at": "2026-11-28 02:23:39",
+      "flags": "i",
+      "id": 4,
+      "key": "dev-network",
+      "label": "Dev server Network",
+      "pattern": "\\bNetwork:\\s+(?<url>https?:\\/\\/\\S+)",
+      "sort_order": 3,
+      "updated_at": "2026-11-28 02:23:39"
+    },
+    {
+      "created_at": "2026-11-28 02:23:39",
+      "flags": "i",
+      "id": 5,
+      "key": "spring-tomcat",
+      "label": "Spring Boot Tomcat",
+      "pattern": "Tomcat started on port(?:\\(s\\))?:\\s*(?<port>\\d+)",
+      "sort_order": 4,
+      "updated_at": "2026-11-28 02:23:39"
+    },
+    {
+      "created_at": "2026-11-28 02:23:39",
+      "flags": "i",
+      "id": 6,
+      "key": "spring-netty",
+      "label": "Spring Boot Netty",
+      "pattern": "Netty started on port\\s+(?<port>\\d+)",
+      "sort_order": 5,
+      "updated_at": "2026-11-28 02:23:39"
+    },
+    {
+      "created_at": "2026-11-28 02:23:39",
+      "flags": "i",
+      "id": 7,
+      "key": "spring-tomcat-init",
+      "label": "Spring Boot Tomcat init",
+      "pattern": "Tomcat initialized with port(?:\\(s\\))?:\\s*(?<port>\\d+)",
+      "sort_order": 6,
+      "updated_at": "2026-11-28 02:23:39"
+    },
+    {
+      "created_at": "2026-11-28 02:23:39",
+      "flags": "i",
+      "id": 8,
+      "key": "dotnet-listening",
+      "label": ".NET Kestrel",
+      "pattern": "Now listening on:\\s+(?<url>https?:\\/\\/\\S+)",
+      "sort_order": 7,
+      "updated_at": "2026-11-28 02:23:39"
+    },
+    {
+      "created_at": "2026-11-28 02:23:39",
+      "flags": "i",
+      "id": 9,
+      "key": "django-dev",
+      "label": "Django",
+      "pattern": "Starting development server at\\s+(?<url>https?:\\/\\/\\S+)",
+      "sort_order": 8,
+      "updated_at": "2026-11-28 02:23:39"
+    },
+    {
+      "created_at": "2026-11-28 02:23:39",
+      "flags": "i",
+      "id": 10,
+      "key": "listening-on-url",
+      "label": "Listening on URL",
+      "pattern": "\\bListening on\\s+(?<url>https?:\\/\\/\\S+)",
+      "sort_order": 9,
+      "updated_at": "2026-11-28 02:23:39"
+    },
+    {
+      "created_at": "2026-11-28 02:23:39",
+      "flags": "i",
+      "id": 11,
+      "key": "listening-on-port",
+      "label": "Listening on port",
+      "pattern": "\\blisten(?:ing)? on port\\s+(?<port>\\d+)",
+      "sort_order": 10,
+      "updated_at": "2026-11-28 02:23:39"
+    },
+    {
+      "created_at": "2026-11-28 02:23:39",
+      "flags": "i",
+      "id": 12,
+      "key": "serving-http-port",
+      "label": "Serving HTTP",
+      "pattern": "\\bserving HTTP on\\s+(?:\\S*?:)?(?<port>\\d+)",
+      "sort_order": 11,
+      "updated_at": "2026-11-28 02:23:39"
+    },
+    {
+      "created_at": "2026-11-28 02:23:39",
+      "flags": "i",
+      "id": 13,
+      "key": "generic-url",
+      "label": "Generic URL",
+      "pattern": "\\b(?:running|started|available|serving)\\s+(?:at|on)\\s+(?<url>https?:\\/\\/\\S+)",
+      "sort_order": 12,
+      "updated_at": "2026-11-28 02:23:39"
+    },
+    {
+      "created_at": "2026-11-28 02:23:39",
+      "flags": "i",
+      "id": 14,
+      "key": null,
+      "label": "Mine",
+      "pattern": "mine (?<url>\\S+)",
+      "sort_order": 13,
+      "updated_at": "2026-11-28 02:23:39"
+    }
+  ],
+  "settings": {
+    "theme": "dark"
+  },
+  "workspaces": [
+    {
+      "color": "#ff0000",
+      "created_at": "2026-11-28 02:23:39",
+      "id": 1,
+      "logo_path": "logo-1947547681.png",
+      "name": "Alpha",
+      "pinned": false,
+      "updated_at": "2026-11-28 02:23:39"
+    },
+    {
+      "color": null,
+      "created_at": "2026-11-28 02:23:39",
+      "id": 2,
+      "logo_path": "",
+      "name": "Beta",
+      "pinned": true,
+      "updated_at": "2026-11-28 02:23:39"
+    }
+  ],
+  "worktree_links": {
+    "1": [
+      "node_modules",
+      ".env"
+    ],
+    "2": []
+  }
+}
