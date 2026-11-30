@@ -81,6 +81,9 @@ pub struct GitPanel {
     date: Entity<DatePickerState>,
     /// Bumped per load, so a slow answer never overwrites a newer one.
     load_seq: u64,
+    /// Whether the Git tab of this app was showing at the last route change;
+    /// coming back to it reloads everything.
+    shown: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -97,6 +100,14 @@ impl GitPanel {
         let mut subs = vec![
             cx.observe(&stores.runner, |_, _, cx| cx.notify()),
             cx.observe(&stores.apps, |_, _, cx| cx.notify()),
+            // Returning to the Git tab (after another tab) reloads its data.
+            cx.observe(&stores.nav, |this: &mut Self, _, cx| {
+                let shown = this.is_shown(cx);
+                if shown && !this.shown {
+                    this.reload(false, cx);
+                }
+                this.shown = shown;
+            }),
             // Another client wrote this app's data: reload it (`dataEpoch`).
             cx.subscribe(&stores.apps, |this, _, ev: &AppStoreEvent, cx| {
                 if matches!(ev, AppStoreEvent::AppDataChanged { .. }) {
@@ -133,6 +144,7 @@ impl GitPanel {
             range: DateRange::default(),
             date,
             load_seq: 0,
+            shown: true,
             _subs: subs,
         };
         panel.reload(false, cx);
@@ -159,6 +171,12 @@ impl GitPanel {
             }
         });
         Subscription::new(move || drop(task))
+    }
+
+    /// Whether the route shows this app's Git tab.
+    fn is_shown(&self, cx: &App) -> bool {
+        let route = self.stores().route(cx);
+        route.app_id == Some(self.app_id()) && route.tab_or_default() == AppTab::Git
     }
 
     fn stores(&self) -> &Stores {
@@ -259,6 +277,7 @@ impl Render for GitPanel {
         }
 
         let fetching = self.fetching;
+        let loading = self.loading;
         v_flex()
             .gap_6()
             .child(
@@ -269,6 +288,18 @@ impl Render for GitPanel {
                     .gap_2()
                     .child(section_title("Remotes"))
                     .child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                Button::new("git-refresh")
+                                    .outline()
+                                    .icon(IconName::RefreshCw)
+                                    .label(if loading { "Refreshing…" } else { "Refresh" })
+                                    .tooltip("Reload worktrees, branches and shared files")
+                                    .disabled(loading)
+                                    .on_click(cx.listener(|this, _, _, cx| this.reload(true, cx))),
+                            )
+                            .child(
                         Button::new("git-fetch")
                             .primary()
                             .icon(IconName::CloudDownload)
@@ -279,6 +310,7 @@ impl Render for GitPanel {
                             })
                             .disabled(fetching)
                             .on_click(cx.listener(|this, _, _, cx| this.handle_fetch(cx))),
+                            ),
                     ),
             )
             .child(self.render_worktrees(window, cx))

@@ -67,14 +67,6 @@ impl GitPanel {
                     .justify_end()
                     .gap_2()
                     .child(
-                        Button::new("git-refresh")
-                            .outline()
-                            .icon(IconName::RefreshCw)
-                            .label("Refresh")
-                            .disabled(self.loading)
-                            .on_click(cx.listener(|this, _, _, cx| this.reload(true, cx))),
-                    )
-                    .child(
                         Button::new("git-shared-files")
                             .outline()
                             .icon(IconName::Link2)
