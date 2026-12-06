@@ -22,7 +22,7 @@ are unchanged.
 | `crates/wm-mcp` | The MCP server (stdio) for external coding agents; an `agent` client of the daemon, starts it on demand. See its README. |
 | `crates/wm-git` | Git and worktrees (`git.rs`, `links.rs`, `ops.rs`), reading what it needs from the daemon through a backend trait. |
 | `crates/wm-gui` | The GPUI app: `link.rs` (connection to the daemon, auto-start, resubscribe, stale-daemon stop), `api.rs` (typed daemon calls), `state/`, `shell/`, `panels/`, `ui/` (theme, fonts), `terminal_view.rs`. `PANELS.md` and `PARITY.md` document the UI. |
-| `build/` | Windows icon, manifest, version info and NSIS installer; macOS plists; `build/bin` is the output. |
+| `build/` | Windows icon, manifest, version info and NSIS installer; macOS plists; the release exe goes to `build/bin-rust`. |
 
 ## Who does what
 
@@ -186,9 +186,15 @@ cargo build --workspace
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --check
-./build.ps1                    # release exe -> build/bin/workspace-manager.exe
-./build.ps1 -OutDir build/bin-rust   # when the exe in build/bin is running
+./build.ps1                    # release exe -> build/bin-rust/workspace-manager.exe, then cargo clean
+./build.ps1 -OutDir <dir>      # when the exe in build/bin-rust is running
 ```
+
+**Builds:** always build the app with `./build.ps1`. It builds in release mode,
+copies the exe to `build/bin-rust/` and then runs `cargo clean`.
+Don't use `cargo build --release` by hand or leave artifacts in `target/`.
+`-KeepTarget` skips the clean; only `bench/setup.ps1` uses it, because its files
+live under `target/bench`.
 
 Environment: `WM_DATA_DIR` isolates the data folder (always set it for tests and
 experiments); `WM_DAEMON` overrides the executable clients start in `daemon` mode

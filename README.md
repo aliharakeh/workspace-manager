@@ -90,7 +90,7 @@ See the [architecture map](docs/architecture.md) for request flow and ownership.
 | `crates/wm-services` | Runner, templates, blueprints, notifier |
 | `crates/wm-db` | SQLite schema, upgrades and repositories |
 | `crates/wm-api`, `wm-rpc`, `wm-native` | Contract (methods, events, types), wire protocol and client, OS helpers |
-| `build/` | Windows icon/manifest/installer, macOS plists; `build/bin` is the output |
+| `build/` | Windows icon/manifest/installer, macOS plists; the release exe goes to `build/bin-rust` |
 
 ## 🛠️ Development
 
@@ -104,7 +104,7 @@ cargo build --workspace
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --check
-.\build.ps1                # release build -> build/bin/workspace-manager.exe
+.\build.ps1                # release build -> build/bin-rust/workspace-manager.exe, then cargo clean
 ```
 
 `workspace-manager.exe` is the GUI by default; `mcp` serves agents over stdio;

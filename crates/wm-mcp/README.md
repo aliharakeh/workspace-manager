@@ -57,7 +57,7 @@ For source changes, `src/tools/mod.rs` holds the registry and schema builders;
 From the repo root:
 
 ```bash
-cargo build --release -p workspace-manager   # or .\build.ps1
+.\build.ps1   # release exe -> build/bin-rust/workspace-manager.exe
 ```
 
 The result is `workspace-manager.exe` (GUI, MCP and daemon modes); MCP starts the

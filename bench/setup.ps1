@@ -13,7 +13,7 @@ New-Item -ItemType Directory -Force "$out/rust", "$out/go", "$out/tmp", "$out/go
 
 # ---- Rust ----
 $env:WM_VERSION = (git describe --tags --always --dirty).Trim()
-& "$PSScriptRoot/../build.ps1" -OutDir "target/bench/rust" | Out-Null
+& "$PSScriptRoot/../build.ps1" -OutDir "target/bench/rust" -KeepTarget | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "rust build failed" }
 Write-Host "rust exe: $((Get-Item "$out/rust/workspace-manager.exe").Length) bytes, version $env:WM_VERSION"
 Remove-Item Env:WM_VERSION
