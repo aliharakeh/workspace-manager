@@ -22,5 +22,10 @@
     }
   ],
   "error": "oops",
-  "ts": 1700000000
+  "ts": 1700000000,
+  "temporary": true,
+  "overriddenKeys": [
+    "DB_MODE",
+    "PORT"
+  ]
 }

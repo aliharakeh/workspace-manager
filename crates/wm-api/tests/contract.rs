@@ -126,6 +126,7 @@ contract! {
     "ImportTemplateResult" => ImportTemplateResult,
     "ImportEnvResult" => ImportEnvResult,
     "RunCommandInput" => RunCommandInput,
+    "RunOverrides" => RunOverrides,
     "WorkspaceCreateInput" => WorkspaceCreateInput,
     "WorkspaceUpdateInput" => WorkspaceUpdateInput,
     "AppCreateInput" => AppCreateInput,

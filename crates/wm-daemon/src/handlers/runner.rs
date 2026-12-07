@@ -14,7 +14,8 @@ args!(AppArgs {
 args!(StartArgs {
     app_id: i64 = "appID",
     config_set_id: i64 = "configSetID",
-    kind: String = "kind"
+    kind: String = "kind",
+    overrides: Option<t::RunOverrides> = "overrides"
 });
 args!(RunArgs {
     app_id: i64 = "appID",
@@ -74,6 +75,8 @@ struct StartWorkspaceArgs {
     #[serde(rename = "excludeAppIds", deserialize_with = "wm_api::null_vec")]
     exclude_app_ids: Vec<i64>,
     sequential: bool,
+    /// Temporary changes per app id (JSON object keys are the ids).
+    overrides: Option<std::collections::HashMap<i64, t::RunOverrides>>,
 }
 
 #[derive(Default, serde::Deserialize)]
@@ -88,7 +91,7 @@ struct StopWorkspaceArgs {
 impl Registry<'_> {
     pub(crate) fn runner(&self) {
         self.sync(m::RUNNER_START, |o, _, a: StartArgs| {
-            o.runner_start(a.app_id, &a.kind, a.config_set_id)
+            o.runner_start_with(a.app_id, &a.kind, a.config_set_id, a.overrides)
         });
         self.sync(m::RUNNER_DIAGNOSTICS, |o, _, q: t::DiagnosticsQuery| {
             o.runner_diagnostics(q)
@@ -129,7 +132,12 @@ impl Registry<'_> {
         });
 
         self.sync(m::RUNNER_START_WORKSPACE, |o, _, a: StartWorkspaceArgs| {
-            o.runner_start_workspace(a.workspace_id, &a.exclude_app_ids, a.sequential)
+            o.runner_start_workspace_with(
+                a.workspace_id,
+                &a.exclude_app_ids,
+                a.sequential,
+                &a.overrides.unwrap_or_default(),
+            )
         });
         self.sync(m::RUNNER_STOP_WORKSPACE, |o, _, a: StopWorkspaceArgs| {
             o.runner_stop_workspace(a.workspace_id, &a.exclude_app_ids)

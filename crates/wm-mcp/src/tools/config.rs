@@ -1,40 +1,12 @@
-//! `wm_config` (port of `mcp/tools_config.go`).
+//! Handlers behind `wm_get`/`wm_execute` (formerly the `wm_config` tool; port of `mcp/tools_config.go`).
 
 use serde_json::{Map, Value, json};
 use wm_api::{Error, methods};
 
-use super::{
-    APP_REF_DESC, Output, SET_REF_DESC, Tool, bool_prop, command_entries, out, schema, str_prop,
-};
+use super::{Output, command_entries, out};
 use crate::daemon::*;
 
-pub fn tool() -> Tool {
-    Tool {
-        name: "wm_config",
-        description: "Manage config sets and custom named run configurations. Configuration keys stay stable across renames.".into(),
-        schema: schema(
-            "Config sets and command lists",
-            json!({
-                "action": {"type": "string", "description": "list, detail, create, rename, activate, copy, delete, list_commands, get_commands, save_commands, delete_commands, scripts", "enum": ["list", "detail", "create", "rename", "activate", "copy", "delete", "get_commands", "save_commands", "list_commands", "delete_commands", "scripts"]},
-                "app": str_prop(APP_REF_DESC),
-                "set": str_prop(SET_REF_DESC),
-                "name": str_prop("name for a config set (create/rename) or run configuration (save_commands)"),
-                "detect_ready": bool_prop("save_commands: detect ready URLs and idle activity; independent of the configuration name"),
-                "kind": str_prop("stable run configuration key (get_commands/save_commands/delete_commands); arbitrary key for new configurations; list_commands returns keys"),
-                "from": str_prop("source config set id or name (create/copy)"),
-                "parts": str_prop("comma list: env,templates,run_configs (legacy dev,prod,build,setup also supported) (create/copy, default all)"),
-                "noActivate": bool_prop("do not make the new set active (create)"),
-                "mode": str_prop("parallel or sequential (save_commands)"),
-                "commands": {"type": "array", "description": "command lines in order (save_commands)", "items": {"type": "object", "properties": {"command": {"type": "string"}, "label": {"type": "string"}}}},
-            }),
-            &["action"],
-        ),
-        handler: |link, args| Box::pin(handle(link, args)),
-        structured: false,
-    }
-}
-
-async fn handle(link: DaemonLink, args: Args) -> Res<Output> {
+pub(super) async fn handle(link: DaemonLink, args: Args) -> Res<Output> {
     let action = arg_str(&args, "action");
     if action == "detail" {
         // Fast path: a numeric set id needs no app lookup.
@@ -69,7 +41,7 @@ async fn handle(link: DaemonLink, args: Args) -> Res<Output> {
             if let Some(from) = arg_opt(&args, "from") {
                 let src = resolve_config_set(&link, &app, from).await?;
                 body.insert("copy_from_id".into(), json!(src.id));
-                body.insert("parts".into(), copy_parts(arg_str(&args, "parts")));
+                body.insert("parts".into(), parts_arg(&args));
             }
             out(link
                 .call(
@@ -103,7 +75,7 @@ async fn handle(link: DaemonLink, args: Args) -> Res<Output> {
                     methods::CONFIG_SETS_COPY_FROM,
                     json!({
                         "id": set.id, "sourceID": src.id,
-                        "parts": copy_parts(arg_str(&args, "parts")),
+                        "parts": parts_arg(&args),
                     }),
                 )
                 .await?)
@@ -170,6 +142,23 @@ async fn handle(link: DaemonLink, args: Args) -> Res<Output> {
             .call(methods::PACKAGE_SCRIPTS_LIST, json!({"appID": app_id}))
             .await?),
         other => Err(Error::failed(format!("unknown action {other:?}"))),
+    }
+}
+
+/// The parts to copy: an object of selectors (`env`, `templates`,
+/// `run_configs`: `true`, `false` or a list of keys, file paths or
+/// configuration keys) passes through; a comma list (default all) is
+/// expanded by [`copy_parts`].
+pub(crate) fn parts_arg(args: &Args) -> Value {
+    match args.get("parts") {
+        Some(Value::Object(m)) => {
+            let mut parts = m.clone();
+            if let Some(v) = parts.remove("runConfigs") {
+                parts.insert("run_configs".into(), v);
+            }
+            Value::Object(parts)
+        }
+        _ => copy_parts(arg_str(args, "parts")),
     }
 }
 

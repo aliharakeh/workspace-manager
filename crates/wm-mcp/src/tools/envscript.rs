@@ -1,10 +1,10 @@
-//! `wm_env_script` (port of `mcp/tools_envscript.go`).
+//! Handlers behind `wm_get`/`wm_execute` (formerly the `wm_env_script` tool; port of `mcp/tools_envscript.go`).
 
 use serde_json::{Map, Value, json};
 use wm_api::{Error, methods};
 
 use super::shared::resolve_shared_set;
-use super::{APP_REF_DESC, Output, SET_REF_DESC, Tool, num_prop, out, schema, str_prop};
+use super::{Output, out};
 use crate::daemon::*;
 
 /// Reads a config set's or shared set's dynamic environment script.
@@ -21,38 +21,7 @@ async fn provider_of(link: &DaemonLink, shared: bool, id: i64) -> Res<Map<String
     })
 }
 
-pub fn tool() -> Tool {
-    Tool {
-        name: "wm_env_script",
-        description: concat!(
-            "The dynamic environment script of an app config set or of a workspace shared set: a command that prints one JSON object of strings, merged into the runtime environment of every start. ",
-            "get reads it, set saves it (omitted fields keep their stored value), clear disables it, run executes it now with the saved configuration, stop ends the script that is running (no target needed; a script also stops by itself at its timeout). ",
-            "Target an app config set with app/set, or a shared set with shared (+ workspace). ",
-            "A script never runs on start or reload: run the shared script first, then the app script. Results stay in the daemon's memory and are never returned or stored. ",
-            "App scripts run in the app's project folder; a shared script runs in its directory (absolute, or relative to the first linked app's folder; empty = that folder). Keep credentials out of the command.",
-        )
-        .into(),
-        schema: schema(
-            "Dynamic environment script",
-            json!({
-                "action": {"type": "string", "description": "get, set, clear, run, stop", "enum": ["get", "set", "clear", "run", "stop"]},
-                "app": str_prop(&format!("{APP_REF_DESC} (app config set)")),
-                "set": str_prop(&format!("{SET_REF_DESC} (app config set; works on any set without activating it)")),
-                "configSet": str_prop("alias of set"),
-                "shared": str_prop("shared config set id or name: targets the shared set's script instead of an app config set"),
-                "workspace": str_prop("workspace id or name (shared sets only; omit when the app or the only workspace tells it)"),
-                "command": str_prop("the script command, run with cmd.exe on Windows and sh elsewhere, no interactive input (set)"),
-                "directory": str_prop("working directory (set); shared script only: absolute, or relative to the first linked app folder; empty = that folder"),
-                "timeout": num_prop("timeout in seconds, 1 to 600, 30 by default (set)"),
-            }),
-            &["action"],
-        ),
-        handler: |link, args| Box::pin(handle(link, args)),
-        structured: false,
-    }
-}
-
-async fn handle(link: DaemonLink, args: Args) -> Res<Output> {
+pub(super) async fn handle(link: DaemonLink, args: Args) -> Res<Output> {
     let action = arg_str(&args, "action");
     if action == "stop" {
         return out(link.call(methods::ENV_PROVIDER_STOP, json!({})).await?);

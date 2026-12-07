@@ -10,7 +10,7 @@ mod tools;
 
 pub use daemon::DaemonLink;
 pub use server::{handle_line, serve};
-pub use tools::{Output, Tool, all_tools, tool_schemas};
+pub use tools::{Output, Tool, all_tools, covered_methods, tool_schemas};
 
 /// Serves MCP on the process's stdin/stdout until the client closes stdin,
 /// talking to the daemon the environment names (`WM_DATA_DIR`, `WM_SOCKET`,

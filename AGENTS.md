@@ -91,11 +91,17 @@ are unchanged.
   typed call in `wm-gui/src/api.rs`. The daemon refuses to start if a method has
   no handler or a handler has no method. Param names must match the JSON keys the
   GUI sends.
-- Adding an MCP tool: implement it in `wm-mcp/src/tools/<domain>.rs` and register
-  it in `tools/mod.rs`. Each tool calls daemon methods. `wm_call` derives its
-  allowlist from `wm_api::agent_methods()`, so a new method only needs
-  `agent: true`; GUI-only methods are not reachable. Map typed errors by kind.
-  `crates/wm-mcp/tests/fixtures/tools_list.json` pins the tool list.
+- The MCP server has two tools: `wm_get` (every read, by `query`) and
+  `wm_execute` (every write and run, as ordered `steps` plus a `run`). Exposing a
+  new agent method means adding a query to `QUERIES` in `wm-mcp/src/tools/get.rs`
+  or an op to `OPS` in `tools/execute.rs`, listing the daemon methods it calls;
+  the handler code lives in `tools/<domain>.rs`. A test fails when a method with
+  `agent: true` is reachable by neither, and when either one uses a GUI-only
+  method. Don't add tools. `wm_execute` checks every step before writing (names,
+  near-miss labels that need the user's confirmation token, private and shared
+  rules) and stops at the first error. Map typed errors by kind.
+  `crates/wm-mcp/tests/fixtures/tools_list.json` pins the tool list
+  (`WM_UPDATE_FIXTURES=1` regenerates it).
 - GUI-only operations (git, dialogs) live in `wm-git` or `wm-gui`; they reach
   data only through daemon calls, never the database.
 - Schema changes: edit `crates/wm-db/schema.sql` and the query code in
@@ -112,7 +118,8 @@ are unchanged.
   first option is selected by default). Option values are secret-like:
   `hide_env_var` blanks them for agents and agents cannot change the options or
   choice of a private variable. Copy-from and bundle export/import carry them;
-  `wm_env` takes `options` and `selected`.
+  `wm_execute` `env.set` takes `options` and `selected`, `env.select` sets the
+  selection.
 - Shared config: a workspace owns config sets of env vars (`workspace_config_sets`,
   `workspace_env_vars`; `wm-daemon/src/ops/shared.rs`). An app config set links to
   one of them by hand (`config_sets.shared_set_id`, `configSets.linkShared`, any
@@ -131,7 +138,8 @@ are unchanged.
   in `handlers/shared.rs`). A bundle records the shared sets and each config set's
   link and keys (version 2; an export without shared config stays version 1).
   Shared writes announce `sharedSet` (workspace id) plus `envVar` for the apps they
-  touched; the UI listens to `sharedSet`. `wm_shared` edits shared config over MCP.
+  touched; the UI listens to `sharedSet`. The `shared.*` ops of `wm_execute` edit
+  shared config over MCP.
 - A config set holds any number of **named run configurations**, each with
   sequential or parallel commands. `run_configs.kind` is a stable key (legacy
   `dev`/`prod`/`build`/`setup` or a custom key), independent of the editable
@@ -145,6 +153,16 @@ are unchanged.
   `CopyParts.run_configs` selects whole configurations by key; old per-kind
   command selectors remain supported. Workspace Start all prefers a populated
   `dev`, then a readiness-enabled configuration, then the first with commands.
+- Temporary runs: `runner.start` (and `runner.startWorkspace`, per app id) take
+  optional `overrides` (`RunOverrides`: `vars` `{KEY: {value}|{selected}, add}`
+  and replacement `commands`). The runner checks labels exactly, layers the
+  values last over the set's variables and env script output before the
+  templates are filled, keeps them on reload (the GUI reload only while the
+  active set is the same) and never stores them; the status reports
+  `temporary` and `overriddenKeys`, and the GUI badge shows it. Temporary
+  commands get negative ids. The MCP `run` of `wm_execute` builds on this:
+  `persist` saves to the base set or a new one; linked shared variables are
+  written only with `persistShared`.
 - Apps are listed by `apps.sort_order` (per workspace), not by name: new apps go
   last and `apps.reorder` rewrites the order. The UI must not re-sort by name.
 - Workspace logos are files, like note images: the daemon writes them to
@@ -187,11 +205,19 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --check
 ./build.ps1                    # release exe -> build/bin-rust/workspace-manager.exe, then cargo clean
-./build.ps1 -OutDir <dir>      # when the exe in build/bin-rust is running
 ```
 
 **Builds:** always build the app with `./build.ps1`. It builds in release mode,
-copies the exe to `build/bin-rust/` and then runs `cargo clean`.
+copies the exe to `build/bin-rust/` and then runs `cargo clean`. The exe always
+goes to `build/bin-rust`; don't build into another folder with `-OutDir` (only
+`bench/setup.ps1` does, for its own copy under `target/bench`).
+Before building, the script closes every running copy of
+`build/bin-rust/workspace-manager.exe` (GUI, `daemon`, `mcp`): the GUI and
+`mcp` clients first, since they restart the daemon on demand, then the daemon
+with `server.stop` (through its TCP endpoint; it stops the apps it runs), and it
+checks again before copying the exe. `./build.ps1 -CloseOnly` does only that.
+The daemon of the default data folder (or `WM_DATA_DIR`) is stopped cleanly; a
+daemon of another data folder is ended.
 Don't use `cargo build --release` by hand or leave artifacts in `target/`.
 `-KeepTarget` skips the clean; only `bench/setup.ps1` uses it, because its files
 live under `target/bench`.

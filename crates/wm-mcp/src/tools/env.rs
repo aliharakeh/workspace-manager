@@ -1,37 +1,12 @@
-//! `wm_env` (port of `mcp/tools_env.go`).
+//! Handlers behind `wm_get`/`wm_execute` (formerly the `wm_env` tool; port of `mcp/tools_env.go`).
 
 use serde_json::{Map, Value, json};
 use wm_api::{Error, methods};
 
-use super::{APP_REF_DESC, Output, SET_REF_DESC, Tool, bool_prop, out, schema, str_prop};
+use super::{Output, out};
 use crate::daemon::*;
 
-pub fn tool() -> Tool {
-    Tool {
-        name: "wm_env",
-        description: "Manage an app's environment variables on any config set (the active one by default). A variable can be a choice: give it options (label/value pairs) and the one in use is selected, the first by default; its value is always the selected option's. Private values can be replaced, but are never returned or made public by this MCP server.".into(),
-        schema: schema(
-            "Environment variables",
-            json!({
-                "action": {"type": "string", "description": "list, set (create or update), delete, import", "enum": ["list", "set", "delete", "import"]},
-                "app": str_prop(APP_REF_DESC),
-                "set": str_prop(&format!("{SET_REF_DESC} (all actions work on any set without activating it)")),
-                "configSet": str_prop("alias of set"),
-                "key": str_prop("variable name (set/delete)"),
-                "value": str_prop("variable value (set; omit to keep the stored value on update)"),
-                "options": {"type": "array", "description": "make the variable a choice: its options in order, replacing any existing ones; [] turns it back into a plain value (set)", "items": {"type": "object", "properties": {"label": {"type": "string"}, "value": {"type": "string"}}, "required": ["label"]}},
-                "selected": str_prop("label of the option in use; omit to keep the current one (the first for new options) (set; needs options)"),
-                "private": bool_prop("make the value private: agents never see it (set); omit to keep the current flag; a private variable cannot be made public here"),
-                "file": str_prop(".env or YAML file to import (import)"),
-            }),
-            &["action"],
-        ),
-        handler: |link, args| Box::pin(handle(link, args)),
-        structured: false,
-    }
-}
-
-async fn handle(link: DaemonLink, args: Args) -> Res<Output> {
+pub(super) async fn handle(link: DaemonLink, args: Args) -> Res<Output> {
     let app = resolve_app(&link, arg_str(&args, "app")).await?;
     let app_id = app_id_of(&app);
     let set_id = set_id_arg(&link, &app, &args).await?;

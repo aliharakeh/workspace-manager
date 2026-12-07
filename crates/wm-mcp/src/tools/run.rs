@@ -1,74 +1,31 @@
-//! `wm_run` (port of `mcp/tools_run.go`).
+//! Runner actions for `wm_get` (status, logs) and `wm_execute` (stop,
+//! reload, stopAll); starts are in `runplan`.
 
 use base64::Engine;
 use serde_json::{Value, json};
 use wm_api::{Error, methods};
 
-use super::{APP_REF_DESC, Output, Tool, arr_prop, bool_prop, num_prop, out, schema, str_prop};
+use super::{Output, out};
 use crate::daemon::*;
 
-pub fn tool() -> Tool {
-    Tool {
-        name: "wm_run",
-        description: "Run, build and stop apps; check runner status; read recent terminal output. Use wm_wait for completion or ready URLs, and wm_diagnostics for detected errors/warnings without downloading logs. Select a configSet for each start without changing the app's active set. An app runs one session at a time.".into(),
-        schema: schema(
-            "Runner",
-            json!({
-                "action": {"type": "string", "description": "start (custom configuration key), dev, prod, build, setup, stop, reload, status, logs (run is a legacy alias for dev); startAll and stopAll act on every app of a workspace", "enum": ["start", "dev", "prod", "run", "build", "setup", "stop", "reload", "status", "logs", "startAll", "stopAll"]},
-                "kind": str_prop("start: stable run configuration key, returned by wm_config list_commands"),
-                "app": str_prop(APP_REF_DESC),
-                "configSet": str_prop("config set id or name for start, dev, prod, run, build or setup; omit for the active set; does not activate it"),
-                "workspace": str_prop("workspace name or id (startAll, stopAll)"),
-                "exclude": arr_prop("apps to leave out, by name or id (startAll, stopAll); apps flagged \"exclude from Start all\" are always left out of startAll", "string"),
-                "sequential": bool_prop("startAll: start the apps one after another instead of together"),
-                "commandId": num_prop("only this command id (logs)"),
-                "tail": num_prop("only the last N bytes of each command's output (logs)"),
-            }),
-            &["action"],
-        ),
-        handler: |link, args| Box::pin(handle(link, args)),
-        structured: false,
-    }
-}
-
-async fn handle(link: DaemonLink, args: Args) -> Res<Output> {
+pub(super) async fn handle(link: DaemonLink, args: Args) -> Res<Output> {
     let action = arg_str(&args, "action");
-    if action == "startAll" || action == "stopAll" {
+    if action == "stopAll" {
         let ws = resolve_workspace(&link, arg_str(&args, "workspace")).await?;
         let mut exclude = Vec::new();
         for reference in arg_str_list(&args, "exclude") {
             exclude.push(app_id_of(&resolve_app(&link, &reference).await?));
         }
-        let mut params = json!({"workspaceID": ws.id, "excludeAppIds": exclude});
-        if action == "stopAll" {
-            return out(link.call(methods::RUNNER_STOP_WORKSPACE, params).await?);
-        }
-        params["sequential"] = json!(arg_bool(&args, "sequential", false));
-        return out(link.call(methods::RUNNER_START_WORKSPACE, params).await?);
+        return out(link
+            .call(
+                methods::RUNNER_STOP_WORKSPACE,
+                json!({"workspaceID": ws.id, "excludeAppIds": exclude}),
+            )
+            .await?);
     }
     let app = resolve_app(&link, arg_str(&args, "app")).await?;
     let app_id = app_id_of(&app);
     match action {
-        "start" | "dev" | "prod" | "run" | "build" | "setup" => {
-            let kind = if action == "run" { "dev" } else { action };
-            let mut method = match kind {
-                "prod" => methods::RUNNER_PROD,
-                "build" => methods::RUNNER_BUILD,
-                "setup" => methods::RUNNER_SETUP,
-                _ => methods::RUNNER_DEV,
-            };
-            let mut params = json!({"appID": app_id});
-            if kind == "start" {
-                let key = need(&args, "kind", "the configuration key")?;
-                params["kind"] = json!(key);
-                method = methods::RUNNER_START;
-            }
-            if let Some(reference) = arg_opt(&args, "configSet") {
-                let set = resolve_config_set(&link, &app, reference).await?;
-                params["configSetID"] = json!(set.id);
-            }
-            out(link.call(method, params).await?)
-        }
         "stop" => out(link
             .call(methods::RUNNER_STOP, json!({"appID": app_id}))
             .await?),

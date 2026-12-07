@@ -69,32 +69,31 @@ fn starts_daemon_and_serves_tools() {
     let init = s.send("initialize", json!({"protocolVersion": "2025-06-18"}));
     assert!(!init["result"].is_null(), "initialize: {init}");
     let list = s.send("tools/list", Value::Null).to_string();
-    assert!(list.contains("\"wm_overview\""));
+    assert!(list.contains("\"wm_get\"") && list.contains("\"wm_execute\""));
 
     // The first call starts the daemon.
-    s.ok(
-        "wm_call",
-        json!({"method": "workspaces.create", "params": {"name": "ws"}}),
+    let done = s.ok(
+        "wm_execute",
+        json!({"steps": [
+            {"op": "workspace.create", "name": "ws"},
+            {"op": "app.create", "name": "demo", "workspace": "ws", "path": project.path()},
+            {"op": "runConfig.save", "app": "demo", "kind": "dev", "commands": [{"command": "echo hello-from-rust"}]},
+        ]}),
     );
-    let overview = s.ok("wm_overview", json!({}));
+    assert_eq!(done["status"], json!("done"), "{done}");
+    let overview = s.ok("wm_get", json!({"query": "overview"}));
     assert_eq!(overview[0]["workspace"]["name"], json!("ws"));
-    let app = s.ok(
-        "wm_app",
-        json!({"action": "create", "name": "demo", "workspace": "ws", "path": project.path()}),
+    assert_eq!(overview[0]["apps"][0]["name"], json!("demo"));
+    let ran = s.ok(
+        "wm_execute",
+        json!({"run": {"app": "demo", "wait": {"for": "exit", "timeoutSeconds": 20}}}),
     );
-    assert_eq!(app["name"], json!("demo"));
-    s.ok(
-        "wm_config",
-        json!({"action": "save_commands", "kind": "dev", "commands": [{"command": "echo hello-from-rust"}]}),
+    assert_eq!(
+        ran["steps"][0]["result"]["wait"]["reason"],
+        json!("completed"),
+        "{ran}"
     );
-    let status = s.ok("wm_run", json!({"action": "dev"}));
-    let session = status["sessionId"].as_str().unwrap().to_string();
-    let waited = s.ok(
-        "wm_wait",
-        json!({"sessionId": session, "until": "exit", "timeoutSeconds": 20}),
-    );
-    assert_eq!(waited["reason"], json!("completed"), "{waited}");
-    let logs = s.ok("wm_run", json!({"action": "logs"}));
+    let logs = s.ok("wm_get", json!({"query": "logs"}));
     assert!(
         logs[0]["text"]
             .as_str()
@@ -102,11 +101,32 @@ fn starts_daemon_and_serves_tools() {
             .contains("hello-from-rust"),
         "{logs}"
     );
-    let (refused, _) = s.call("wm_call", json!({"method": "settings.get"}));
-    assert!(refused, "settings.get should be refused to MCP clients");
+    let (refused, _) = s.call("wm_get", json!({"query": "settings"}));
+    assert!(refused, "settings should not be readable by MCP clients");
 
     // Stop the daemon the server started, then the server.
-    s.call("wm_call", json!({"method": "server.stop"}));
+    stop_daemon(data.path());
     drop(s.stdin);
     let _ = child.wait();
+}
+
+/// Stops the daemon the MCP server started (a direct client: the MCP tools
+/// have no lifecycle methods).
+fn stop_daemon(data: &std::path::Path) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let client = wm_rpc::Client::dial(wm_rpc::Options {
+            kind: "agent".into(),
+            socket: Some(data.join("wmd.sock")),
+            transport: wm_rpc::Transport::Unix,
+            ..Default::default()
+        })
+        .await;
+        if let Ok(client) = client {
+            let _: Result<Value, _> = client.call("server.stop", &json!({})).await;
+        }
+    });
 }

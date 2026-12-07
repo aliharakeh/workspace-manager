@@ -4,7 +4,7 @@
 //! runs of `misc.go`). The services are blocking, so these are synchronous
 //! like every other operation.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use wm_api::types as t;
@@ -92,8 +92,21 @@ impl Ops {
         kind: &str,
         config_set_id: i64,
     ) -> Result<t::StatusEvent> {
+        self.runner_start_with(app_id, kind, config_set_id, None)
+    }
+
+    /// [`runner_start`](Self::runner_start) with temporary changes layered
+    /// over the config set for this run only (never stored).
+    pub fn runner_start_with(
+        &self,
+        app_id: i64,
+        kind: &str,
+        config_set_id: i64,
+        overrides: Option<t::RunOverrides>,
+    ) -> Result<t::StatusEvent> {
         check_config_kind(kind)?;
-        self.runner.start_in(app_id, kind, "", "", config_set_id)
+        self.runner
+            .start_with(app_id, kind, "", "", config_set_id, overrides)
     }
 
     pub fn runner_stop(&self, app_id: i64) -> Result<t::StatusEvent> {
@@ -156,6 +169,18 @@ impl Ops {
         exclude_app_ids: &[i64],
         sequential: bool,
     ) -> Result<t::WorkspaceRunResult> {
+        self.runner_start_workspace_with(workspace_id, exclude_app_ids, sequential, &HashMap::new())
+    }
+
+    /// [`runner_start_workspace`](Self::runner_start_workspace) where some
+    /// apps run with temporary changes (by app id).
+    pub fn runner_start_workspace_with(
+        &self,
+        workspace_id: i64,
+        exclude_app_ids: &[i64],
+        sequential: bool,
+        overrides: &HashMap<i64, t::RunOverrides>,
+    ) -> Result<t::WorkspaceRunResult> {
         let apps = self.workspace_apps(workspace_id)?;
         let skip: HashSet<i64> = exclude_app_ids.iter().copied().collect();
         let mut results: Vec<t::WorkspaceRunAppResult> = apps
@@ -184,7 +209,10 @@ impl Ops {
         let outcomes: Vec<(usize, Result<()>)> = if sequential {
             to_start
                 .iter()
-                .map(|&i| (i, self.start_workspace_app(apps[i].id)))
+                .map(|&i| {
+                    let id = apps[i].id;
+                    (i, self.start_workspace_app(id, overrides.get(&id).cloned()))
+                })
                 .collect()
         } else {
             std::thread::scope(|s| {
@@ -192,7 +220,8 @@ impl Ops {
                     .iter()
                     .map(|&i| {
                         let id = apps[i].id;
-                        (i, s.spawn(move || self.start_workspace_app(id)))
+                        let o = overrides.get(&id).cloned();
+                        (i, s.spawn(move || self.start_workspace_app(id, o)))
                     })
                     .collect();
                 handles
@@ -224,7 +253,7 @@ impl Ops {
 
     /// Picks the configuration "Start all" runs for an app: a populated `dev`,
     /// then a readiness-enabled one, then the first with commands.
-    fn start_workspace_app(&self, id: i64) -> Result<()> {
+    fn start_workspace_app(&self, id: i64, overrides: Option<t::RunOverrides>) -> Result<()> {
         let configs = self.run_config_list(id, 0);
         let mut kind = String::new();
         if let Ok(configs) = &configs {
@@ -250,7 +279,7 @@ impl Ops {
         if kind.is_empty() {
             return Err(Error::failed("No run configuration has commands"));
         }
-        self.runner_start(id, &kind, 0)?;
+        self.runner_start_with(id, &kind, 0, overrides)?;
         Ok(())
     }
 

@@ -23,8 +23,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use wm_api::types::{
-    ConfigSet, KIND_BUILD, KIND_DEV, KIND_SETUP, LogEvent, ProcessState, RunCommand, RunnerOutput,
-    StatusEvent,
+    ConfigSet, EnvVar, KIND_BUILD, KIND_DEV, KIND_SETUP, LogEvent, ProcessState, RunCommand,
+    RunOverrides, RunnerOutput, StatusEvent,
 };
 use wm_api::{Error, Result};
 use wm_db::Db;
@@ -76,6 +76,10 @@ pub(crate) struct Session {
     pub explicit_set: bool,
     pub mode: String,
     pub commands: Vec<RunCommand>,
+    /// The temporary changes the session was started with (kept for reload).
+    pub overrides: Option<RunOverrides>,
+    /// The resolved temporary variables, layered last over the environment.
+    pub env_overrides: HashMap<String, String>,
     /// Fires when the session is stopped or over (Go's `ctx`).
     pub done: Signal,
     /// Stops the idle watcher.
@@ -135,6 +139,8 @@ impl Session {
             explicit_set: false,
             mode: String::new(),
             commands: Vec::new(),
+            overrides: None,
+            env_overrides: HashMap::new(),
             done: Signal::new(),
             idle_done: Signal::new(),
             last_log_at: AtomicU64::new(0),
@@ -251,6 +257,8 @@ impl Runner {
             running: st.running,
             processes,
             ts: now_millis(),
+            temporary: s.overrides.is_some(),
+            overridden_keys: overridden_keys(s),
             ..Default::default()
         };
         if !err_msg.is_empty() {
@@ -576,7 +584,9 @@ impl Runner {
                 return;
             }
             let out = match resolved {
-                Ok(env) => {
+                Ok(mut env) => {
+                    // Temporary run changes win over the set and its scripts.
+                    env.extend(s.env_overrides.clone());
                     match apply_templates_with_env(
                         self.db(),
                         s.app_id,
@@ -670,6 +680,7 @@ impl Runner {
         dir: &str,
         worktree: &str,
         set_id: i64,
+        overrides: Option<&RunOverrides>,
     ) -> Result<SessionSpec> {
         let db = self.db();
         let (dir, worktree) = if dir.is_empty() {
@@ -688,9 +699,18 @@ impl Runner {
             set
         };
         let config = db_call(db, |q| q.get_run_config_by_config_set_t(set.id, kind))?;
-        let config = match config {
-            Some(c) if !c.commands.is_empty() => c,
+        let temp_commands = overrides.and_then(|o| o.commands.as_ref());
+        let config = match (config, temp_commands) {
+            (config, Some(temp)) => temporary_config(config, kind, temp)?,
+            (Some(c), None) if !c.commands.is_empty() => c,
             _ => return Err(Error::failed(format!("No {kind} commands configured"))),
+        };
+        let env_overrides = match overrides {
+            Some(o) => {
+                let vars = db_call(db, |q| q.list_env_vars_t(set.id))?;
+                resolve_var_overrides(&set.name, &vars, o)?
+            }
+            None => HashMap::new(),
         };
         let processes = config
             .commands
@@ -719,6 +739,8 @@ impl Runner {
             mode: config.mode,
             commands: config.commands,
             processes,
+            overrides: overrides.cloned(),
+            env_overrides,
         })
     }
 
@@ -796,6 +818,22 @@ impl Runner {
         worktree: &str,
         set_id: i64,
     ) -> Result<StatusEvent> {
+        self.start_with(app_id, kind, dir, worktree, set_id, None)
+    }
+
+    /// [`start_in`](Self::start_in) with temporary changes: `overrides` are
+    /// layered over the config set for this run only and never stored. An
+    /// empty `RunOverrides` counts as none.
+    pub fn start_with(
+        &self,
+        app_id: i64,
+        kind: &str,
+        dir: &str,
+        worktree: &str,
+        set_id: i64,
+        overrides: Option<RunOverrides>,
+    ) -> Result<StatusEvent> {
+        let overrides = overrides.filter(|o| !o.is_empty());
         db_call(self.db(), |q| q.get_app_t(app_id))?;
         let s = {
             let mut g = self.shared();
@@ -808,7 +846,8 @@ impl Runner {
                     _ => Error::conflict("App is already running"),
                 });
             }
-            let spec = self.create_session(app_id, kind, dir, worktree, set_id)?;
+            let spec =
+                self.create_session(app_id, kind, dir, worktree, set_id, overrides.as_ref())?;
             let diagnostics = RunDiagnostics::new(
                 self.inner.db.clone(),
                 app_id,
@@ -879,26 +918,42 @@ impl Runner {
     }
 
     fn reload_with(&self, app_id: i64, use_active: bool) -> Result<StatusEvent> {
-        let (running, kind, dir, worktree, mut set_id) = {
+        let (running, kind, dir, worktree, mut set_id, mut overrides, session_set) = {
             let g = self.shared();
             let existing = g.sessions.get(&app_id);
             let running = existing.is_some_and(|e| e.state().running);
             // A reload keeps an explicitly selected config set and worktree.
             // Default GUI runs still resolve the app's current active set.
             let kind = existing.map_or_else(|| KIND_DEV.to_string(), |e| e.kind.clone());
-            let keep = existing.is_some_and(|e| !e.worktree.is_empty() || e.explicit_set);
-            match existing {
-                Some(e) if keep => (running, kind, e.dir.clone(), e.worktree.clone(), e.set_id),
-                _ => (running, kind, String::new(), String::new(), 0),
-            }
+            let overrides = existing.and_then(|e| e.overrides.clone());
+            let session_set = existing.map_or(0, |e| e.set_id);
+            // Temporary changes were checked against the session's set, so
+            // they keep it too.
+            let keep = existing
+                .is_some_and(|e| !e.worktree.is_empty() || e.explicit_set || e.overrides.is_some());
+            let (dir, worktree, set_id) = match existing {
+                Some(e) if keep => (e.dir.clone(), e.worktree.clone(), e.set_id),
+                _ => (String::new(), String::new(), 0),
+            };
+            (running, kind, dir, worktree, set_id, overrides, session_set)
         };
         if use_active {
             set_id = 0;
+            // The GUI reload keeps temporary changes while the active set is
+            // still the one they were made on.
+            if overrides.is_some() {
+                let active = db_call(self.db(), |q| q.resolve_active(app_id))?;
+                if active.id == session_set {
+                    set_id = session_set;
+                } else {
+                    overrides = None;
+                }
+            }
         }
         if running {
             self.stop(app_id)?;
         }
-        self.start_in(app_id, &kind, &dir, &worktree, set_id)
+        self.start_with(app_id, &kind, &dir, &worktree, set_id, overrides)
     }
 
     /// Stops every running session and flushes all diagnostics (finished runs
@@ -940,6 +995,8 @@ struct SessionSpec {
     mode: String,
     commands: Vec<RunCommand>,
     processes: Vec<ProcessState>,
+    overrides: Option<RunOverrides>,
+    env_overrides: HashMap<String, String>,
 }
 
 impl SessionSpec {
@@ -956,6 +1013,8 @@ impl SessionSpec {
             explicit_set: self.explicit_set,
             mode: self.mode,
             commands: self.commands,
+            overrides: self.overrides,
+            env_overrides: self.env_overrides,
             done: Signal::new(),
             idle_done: Signal::new(),
             last_log_at: AtomicU64::new(mono_ms()),
@@ -969,6 +1028,129 @@ impl SessionSpec {
             diagnostics: Some(diagnostics),
         }
     }
+}
+
+/// The keys a session changed for this run only, sorted.
+fn overridden_keys(s: &Session) -> Vec<String> {
+    let mut keys: Vec<String> = s
+        .overrides
+        .as_ref()
+        .map(|o| o.vars.keys().cloned().collect())
+        .unwrap_or_default();
+    keys.sort();
+    keys
+}
+
+/// The run configuration a session runs when `runner.start` replaces its
+/// commands: the stored one's name, mode and readiness (when there is one)
+/// with the temporary commands. They get negative ids so they never clash
+/// with stored commands.
+fn temporary_config(
+    stored: Option<wm_api::types::RunConfig>,
+    kind: &str,
+    temp: &wm_api::types::RunCommandsOverride,
+) -> Result<wm_api::types::RunConfig> {
+    let commands: Vec<RunCommand> = temp
+        .commands
+        .iter()
+        .filter(|c| !c.command.trim().is_empty())
+        .enumerate()
+        .map(|(i, c)| RunCommand {
+            id: -(i as i64 + 1),
+            label: c.label.clone().filter(|l| !l.is_empty()),
+            command: c.command.clone(),
+            sort_order: i as i64,
+            ..Default::default()
+        })
+        .collect();
+    if commands.is_empty() {
+        return Err(Error::invalid("the temporary commands are empty"));
+    }
+    let mode = match temp.mode.as_str() {
+        "" => None,
+        m @ ("parallel" | "sequential") => Some(m.to_string()),
+        other => {
+            return Err(Error::invalid(format!(
+                "mode must be parallel or sequential, got {other:?}"
+            )));
+        }
+    };
+    let mut config = stored.unwrap_or_else(|| wm_api::types::RunConfig {
+        kind: kind.to_string(),
+        name: kind.to_string(),
+        mode: "sequential".into(),
+        ..Default::default()
+    });
+    if let Some(mode) = mode {
+        config.mode = mode;
+    }
+    config.commands = commands;
+    Ok(config)
+}
+
+/// Resolves temporary variable changes against a config set's variables
+/// (shared ones included): a `selected` label becomes that option's value.
+/// Labels must match exactly; the MCP server proposes close matches before
+/// it gets here.
+pub fn resolve_var_overrides(
+    set_name: &str,
+    vars: &[EnvVar],
+    overrides: &RunOverrides,
+) -> Result<HashMap<String, String>> {
+    let mut out = HashMap::new();
+    for (key, change) in &overrides.vars {
+        if key.trim().is_empty() {
+            return Err(Error::invalid("a temporary variable needs a name"));
+        }
+        let var = vars.iter().find(|v| v.key == *key);
+        let value = match (&change.value, &change.selected) {
+            (Some(_), Some(_)) => {
+                return Err(Error::invalid(format!(
+                    "{key}: give either a value or a selected option, not both"
+                )));
+            }
+            (None, None) => {
+                return Err(Error::invalid(format!(
+                    "{key}: give a value or a selected option"
+                )));
+            }
+            (Some(value), None) => {
+                if var.is_none() && !change.add {
+                    return Err(wm_api::errf!(
+                        NotFound,
+                        "{key} is not a variable of config set {set_name:?}; pass add to use it for this run"
+                    ));
+                }
+                value.clone()
+            }
+            (None, Some(label)) => {
+                let Some(var) = var else {
+                    return Err(wm_api::errf!(
+                        NotFound,
+                        "{key} is not a variable of config set {set_name:?}"
+                    ));
+                };
+                if var.options.is_empty() {
+                    return Err(Error::invalid(format!(
+                        "{key} is not a choice variable: give a value instead"
+                    )));
+                }
+                match var.options.iter().find(|o| o.label == *label) {
+                    Some(option) => option.value.clone(),
+                    None => {
+                        let labels: Vec<&str> =
+                            var.options.iter().map(|o| o.label.as_str()).collect();
+                        return Err(Error::invalid(format!(
+                            "{key} has no option {label:?}; options: {}",
+                            labels.join(", ")
+                        )));
+                    }
+                }
+            }
+        };
+        out.insert(key.clone(), value);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -1311,6 +1493,143 @@ mod tests {
                 .is_err(),
             "accepted another app's config set"
         );
+    }
+
+    /// Temporary changes reach the commands and the templates, are reported
+    /// in the status, survive reload and are never written to the set.
+    #[test]
+    fn temporary_overrides() {
+        use wm_api::types::{RunCommandsOverride, RunVarOverride};
+        use wm_db::queries::CreateEnvVarParams;
+        let r = rig();
+        r.db()
+            .with(|q| {
+                q.create_env_var(&CreateEnvVarParams {
+                    config_set_id: r.set_id,
+                    key: "DB_MODE".into(),
+                    value: "docker-url".into(),
+                    private: 1,
+                    options: r#"[{"label":"docker","value":"docker-url"},{"label":"local","value":"local-url"}]"#.into(),
+                    selected: "docker".into(),
+                })
+            })
+            .unwrap();
+        r.db()
+            .with(|q| q.upsert_env_var_by_key(r.set_id, "PORT", "3000", false))
+            .unwrap();
+        let path = r.dir.path().join("config.txt");
+        fs::write(&path, "original").unwrap();
+        r.db()
+            .with(|q| {
+                q.create_template(&CreateTemplateParams {
+                    config_set_id: r.set_id,
+                    file_path: "config.txt".into(),
+                    content: "db={{DB_MODE}}".into(),
+                    private: 0,
+                })
+            })
+            .unwrap();
+        let command = platform(
+            "echo port=%PORT% flag=%NEW_FLAG% & type config.txt",
+            "echo port=$PORT flag=$NEW_FLAG; cat config.txt",
+        );
+        r.config(r.set_id, KIND_DEV, None, &[command]);
+        let runner = Runner::new(r.db().clone(), None, None);
+        let var = |value: Option<&str>, selected: Option<&str>, add: bool| RunVarOverride {
+            value: value.map(Into::into),
+            selected: selected.map(Into::into),
+            add,
+        };
+        let mut overrides = RunOverrides::default();
+        overrides
+            .vars
+            .insert("DB_MODE".into(), var(None, Some("local"), false));
+        overrides
+            .vars
+            .insert("PORT".into(), var(Some("3001"), None, false));
+        overrides
+            .vars
+            .insert("NEW_FLAG".into(), var(Some("on"), None, true));
+
+        let status = runner
+            .start_with(r.app_id, KIND_DEV, "", "", 0, Some(overrides.clone()))
+            .unwrap();
+        r.wait(&runner);
+        assert!(status.temporary);
+        assert_eq!(status.overridden_keys, ["DB_MODE", "NEW_FLAG", "PORT"]);
+        let (text, _) = output(&runner, r.app_id, status.processes[0].command_id);
+        assert!(text.contains("port=3001"), "{text:?}");
+        assert!(text.contains("flag=on"), "{text:?}");
+        assert!(text.contains("db=local-url"), "{text:?}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "original");
+
+        // Nothing was stored.
+        let vars = r.db().with(|q| q.list_env_vars_t(r.set_id)).unwrap();
+        let get = |k: &str| vars.iter().find(|v| v.key == k).cloned();
+        assert_eq!(get("DB_MODE").unwrap().selected, "docker");
+        assert_eq!(get("PORT").unwrap().value, "3000");
+        assert!(get("NEW_FLAG").is_none());
+
+        // Reload keeps them; so does the GUI reload on the same active set.
+        let status = runner.reload(r.app_id).unwrap();
+        r.wait(&runner);
+        assert!(status.temporary);
+        let (text, _) = output(&runner, r.app_id, status.processes[0].command_id);
+        assert!(text.contains("port=3001"), "{text:?}");
+        let status = runner.reload_active(r.app_id).unwrap();
+        r.wait(&runner);
+        assert!(status.temporary, "GUI reload dropped the temporary changes");
+
+        // A plain start is not temporary.
+        let status = runner.start(r.app_id, KIND_DEV).unwrap();
+        r.wait(&runner);
+        assert!(!status.temporary && status.overridden_keys.is_empty());
+
+        // Temporary commands replace the stored ones for one run.
+        let temp = RunOverrides {
+            commands: Some(RunCommandsOverride {
+                mode: String::new(),
+                commands: vec![RunCommandInput {
+                    label: Some("temp".into()),
+                    command: "echo temporary-command".into(),
+                }],
+            }),
+            ..Default::default()
+        };
+        let status = runner
+            .start_with(r.app_id, "custom-temp", "", "", 0, Some(temp))
+            .unwrap();
+        r.wait(&runner);
+        assert!(status.temporary);
+        assert_eq!(status.processes[0].command_id, -1);
+        let (text, _) = output(&runner, r.app_id, -1);
+        assert!(text.contains("temporary-command"), "{text:?}");
+        let stored = r
+            .db()
+            .with(|q| q.get_run_config_by_config_set_t(r.set_id, KIND_DEV))
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.commands.len(), 1);
+        assert_eq!(stored.commands[0].command, command);
+
+        // Refusals, before anything starts.
+        let refuse = |key: &str, change: RunVarOverride| {
+            let mut o = RunOverrides::default();
+            o.vars.insert(key.into(), change);
+            runner
+                .start_with(r.app_id, KIND_DEV, "", "", 0, Some(o))
+                .unwrap_err()
+                .message
+        };
+        let msg = refuse("DB_MODE", var(None, Some("locl"), false));
+        assert!(msg.contains("options: docker, local"), "{msg}");
+        let msg = refuse("PORT", var(None, Some("x"), false));
+        assert!(msg.contains("not a choice"), "{msg}");
+        let msg = refuse("MISSING", var(Some("1"), None, false));
+        assert!(msg.contains("pass add"), "{msg}");
+        let msg = refuse("PORT", var(Some("1"), Some("x"), false));
+        assert!(msg.contains("not both"), "{msg}");
+        assert!(!runner.get_status(r.app_id).running);
     }
 
     fn git(dir: &Path, args: &[&str]) -> std::io::Result<String> {

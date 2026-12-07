@@ -1,0 +1,23 @@
+{
+  "vars": {
+    "DB_MODE": {
+      "selected": "local"
+    },
+    "NEW_FLAG": {
+      "value": "1",
+      "add": true
+    },
+    "PORT": {
+      "value": "3001"
+    }
+  },
+  "commands": {
+    "mode": "sequential",
+    "commands": [
+      {
+        "label": "tests",
+        "command": "pnpm run test"
+      }
+    ]
+  }
+}

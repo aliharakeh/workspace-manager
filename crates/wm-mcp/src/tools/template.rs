@@ -1,31 +1,10 @@
-//! `wm_template` (port of `mcp/tools_template.go`).
+//! Handlers behind `wm_get`/`wm_execute` (formerly the `wm_template` tool; port of `mcp/tools_template.go`).
 
 use serde_json::{Map, Value, json};
 use wm_api::{Error, methods};
 
-use super::{APP_REF_DESC, Output, SET_REF_DESC, Tool, bool_prop, out, schema, str_prop};
+use super::{Output, out};
 use crate::daemon::*;
-
-pub fn tool() -> Tool {
-    Tool {
-        name: "wm_template",
-        description: "Manage an app's file templates (generated config files) on any config set (the active one by default). At run start each template is rendered into its file (relative to the app folder): an existing file is replaced and restored when the run stops; a file (or folder) that does not exist yet is created and removed when the run stops.".into(),
-        schema: schema(
-            "File templates",
-            json!({
-                "action": {"type": "string", "description": "list, add, edit, delete", "enum": ["list", "add", "edit", "delete"]},
-                "app": str_prop(APP_REF_DESC),
-                "set": str_prop(&format!("{SET_REF_DESC} (all actions work on any set without activating it)")),
-                "file": str_prop("project-relative file path, e.g. .env.local (add/edit/delete)"),
-                "content": str_prop("template content, with {{placeholders}} (add/edit)"),
-                "private": bool_prop("make the content private: agents never see it (add/edit)"),
-            }),
-            &["action"],
-        ),
-        handler: |link, args| Box::pin(handle(link, args)),
-        structured: false,
-    }
-}
 
 /// Finds the template for a project-relative file path.
 async fn find(link: &DaemonLink, params: &Value, file: &str) -> Res<Value> {
@@ -36,7 +15,7 @@ async fn find(link: &DaemonLink, params: &Value, file: &str) -> Res<Value> {
         .ok_or_else(|| wm_api::errf!(NotFound, "no template for {file:?} on this app"))
 }
 
-async fn handle(link: DaemonLink, args: Args) -> Res<Output> {
+pub(super) async fn handle(link: DaemonLink, args: Args) -> Res<Output> {
     let app = resolve_app(&link, arg_str(&args, "app")).await?;
     let app_id = app_id_of(&app);
     let set_id = set_id_arg(&link, &app, &args).await?;

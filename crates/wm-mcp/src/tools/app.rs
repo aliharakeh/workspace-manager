@@ -1,33 +1,12 @@
-//! `wm_app` (port of `mcp/tools_app.go`).
+//! Handlers behind `wm_get`/`wm_execute` (formerly the `wm_app` tool; port of `mcp/tools_app.go`).
 
 use serde_json::{Value, json};
 use wm_api::{Error, methods};
 
-use super::{APP_REF_DESC, Output, Tool, WS_REF_DESC, arr_prop, out, schema, str_prop};
+use super::{Output, out};
 use crate::daemon::*;
 
-pub fn tool() -> Tool {
-    Tool {
-        name: "wm_app",
-        description: "Manage apps: list, inspect (with config sets and runner status), create, rename/move, delete, reorder.".into(),
-        schema: schema(
-            "App management",
-            json!({
-                "action": {"type": "string", "description": "list, get, create, update, delete, reorder", "enum": ["list", "get", "create", "update", "delete", "reorder"]},
-                "app": str_prop(APP_REF_DESC),
-                "workspace": str_prop(&format!("{WS_REF_DESC} (for list/create/reorder)")),
-                "name": str_prop("new app name (create/update)"),
-                "path": str_prop("project folder (create: required; update: new path)"),
-                "ids": arr_prop("ordered app ids or names (reorder)", "string"),
-            }),
-            &["action"],
-        ),
-        handler: |link, args| Box::pin(handle(link, args)),
-        structured: false,
-    }
-}
-
-async fn handle(link: DaemonLink, args: Args) -> Res<Output> {
+pub(super) async fn handle(link: DaemonLink, args: Args) -> Res<Output> {
     match arg_str(&args, "action") {
         "list" => {
             if let Some(w) = arg_opt(&args, "workspace") {
@@ -41,6 +20,7 @@ async fn handle(link: DaemonLink, args: Args) -> Res<Output> {
         "get" => {
             let app = resolve_app(&link, arg_str(&args, "app")).await?;
             let app_id = app_id_of(&app);
+            let app = link.call(methods::APPS_GET, json!({"id": app_id})).await?;
             let sets = link
                 .call(methods::CONFIG_SETS_LIST, json!({"appID": app_id}))
                 .await?;
@@ -82,9 +62,12 @@ async fn handle(link: DaemonLink, args: Args) -> Res<Output> {
             if let Some(path) = arg_opt(&args, "path") {
                 body.insert("project_path".into(), json!(abs_path(path)));
             }
+            if let Some(v) = args.get("excludeFromStartAll").and_then(Value::as_bool) {
+                body.insert("exclude_from_start_all".into(), json!(v));
+            }
             if body.is_empty() {
                 return Err(Error::failed(
-                    "nothing to update: pass \"name\" and/or \"path\"",
+                    "nothing to update: pass \"name\", \"path\" and/or \"excludeFromStartAll\"",
                 ));
             }
             out(link

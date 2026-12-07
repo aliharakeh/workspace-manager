@@ -1,37 +1,10 @@
-//! `wm_blueprint` (port of `mcp/tools_blueprint.go`).
+//! Handlers behind `wm_get`/`wm_execute` (formerly the `wm_blueprint` tool; port of `mcp/tools_blueprint.go`).
 
 use serde_json::{Map, Value, json};
 use wm_api::{Error, methods};
 
-use super::{Output, Tool, WS_REF_DESC, bool_prop, command_entries, out, schema, str_prop};
+use super::{Output, command_entries, out};
 use crate::daemon::*;
-
-pub fn tool() -> Tool {
-    Tool {
-        name: "wm_blueprint",
-        description: "Blueprints: the recipes that scaffold new apps. Creating an app runs synchronously and fails fast on the first failing command.".into(),
-        schema: schema(
-            "Blueprints",
-            json!({
-                "action": {"type": "string", "description": "list, show, create, update, delete, create_app, resolve, cancel", "enum": ["list", "show", "create", "update", "delete", "create_app", "resolve", "cancel"]},
-                "blueprint": str_prop("blueprint id or name"),
-                "name": str_prop("blueprint name (create) or new app name (create_app)"),
-                "description": str_prop("one sentence about what the blueprint creates (create/update)"),
-                "sampleName": str_prop("example app name for the new-app dialog (create/update)"),
-                "createFolder": bool_prop("commands run in the parent folder and the app folder is created first (create/update, default true)"),
-                "commands": {"type": "array", "description": "shell lines in order; {{app_name}}, {{folder_name}} and {{app_dir}} are substituted (create/update)", "items": {"type": "object", "properties": {"command": {"type": "string"}, "label": {"type": "string"}}}},
-                "workspace": str_prop(&format!("{WS_REF_DESC} (create_app)")),
-                "parent": str_prop("parent folder for the new app (create_app, required)"),
-                "folder": str_prop("folder name (create_app, default: slug of the app name)"),
-                "runID": str_prop("run id to answer or stop (resolve/cancel)"),
-                "decision": {"type": "string", "description": "skip or abort (resolve)", "enum": ["skip", "abort"]},
-            }),
-            &["action"],
-        ),
-        handler: |link, args| Box::pin(handle(link, args)),
-        structured: false,
-    }
-}
 
 fn blueprint_cmds(args: &Args) -> Value {
     let cmds = command_entries(arg_list(args, "commands"));
@@ -42,7 +15,7 @@ fn blueprint_cmds(args: &Args) -> Value {
     }
 }
 
-async fn handle(link: DaemonLink, args: Args) -> Res<Output> {
+pub(super) async fn handle(link: DaemonLink, args: Args) -> Res<Output> {
     let action = arg_str(&args, "action");
     match action {
         "list" => return out(link.call(methods::BLUEPRINTS_LIST, Value::Null).await?),

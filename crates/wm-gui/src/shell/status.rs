@@ -47,16 +47,21 @@ pub fn app_state_badge(status: Option<&StatusEvent>) -> impl gpui::IntoElement {
         ),
         None => (false, "", "", ""),
     };
-    let label = match state {
+    let mut label = match state {
         AppVisualState::Failed => "Failed".to_string(),
         AppVisualState::Running if !config.is_empty() => config.to_string(),
         _ => app_state_label(running, kind).to_string(),
     };
-    let title = match state {
+    let mut title = match state {
         AppVisualState::Failed => error.to_string(),
         AppVisualState::Running if !config.is_empty() => format!("Running {config}"),
         _ => label.clone(),
     };
+    // A run an agent started with temporary changes (never stored).
+    if let Some(s) = status.filter(|s| s.running && s.temporary) {
+        label = format!("{label} \u{b7} temporary");
+        title = temporary_run_title(&title, &s.overridden_keys);
+    }
     let badge = gpui::div()
         .id("app-state-badge")
         .child(pill(label).tone(Tone::from(state)).with_dot());
@@ -64,6 +69,19 @@ pub fn app_state_badge(status: Option<&StatusEvent>) -> impl gpui::IntoElement {
         badge.into_any_element()
     } else {
         tooltip_text(badge, title).into_any_element()
+    }
+}
+
+/// The tooltip of a temporary run: what runs and the variables changed for
+/// this run only.
+fn temporary_run_title(title: &str, keys: &[String]) -> String {
+    if keys.is_empty() {
+        format!("{title} with temporary commands (not saved)")
+    } else {
+        format!(
+            "{title} with temporary values (not saved): {}",
+            keys.join(", ")
+        )
     }
 }
 

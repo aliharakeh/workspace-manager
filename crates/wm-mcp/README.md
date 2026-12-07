@@ -1,58 +1,213 @@
 # Workspace Manager MCP server
 
-An MCP server over stdio that lets any coding agent drive workspace-manager:
-list workspaces and apps, read and edit config, run apps, scaffold from
-blueprints. Git, worktrees, settings and the AI are GUI-only and not exposed to agents.
+An MCP server over stdio that lets any coding agent drive workspace-manager
+with two tools:
 
-Run `workspace-manager mcp`. It talks to the background daemon through the daemon client (`wm-rpc`) and starts the daemon on
-demand, so there is nothing to run by hand. It identifies as an `agent` client:
-AI methods stay unavailable and values with `private` stay private,
-exactly as for any external agent.
+| Tool | What it does |
+|---|---|
+| `wm_get` | Every read, chosen with `query`. Marked read-only, so clients can auto-approve it. |
+| `wm_execute` | Every change and every run, as one JSON document of ordered `steps` plus an optional `run`. |
 
-`wm_env`, `wm_template` and `wm_config` (`get_commands`/`save_commands`) take an
-optional `set` (id or name) and work on any config set of the app; nothing has to
-be activated first. Without `set` they use the active set.
+Everything the GUI does over the daemon is reachable through these two tools; a
+test (`tests/protocol.rs`, `every_agent_method_is_covered`) fails when a daemon
+method open to agents has no `wm_get` query or `wm_execute` op. Git, worktrees,
+settings and terminal resizing are GUI-only and not exposed.
 
-Run configurations can have arbitrary names and stable keys. Use `wm_config`
-with `action: "list_commands"` to list them, `save_commands` with `kind`, `name`,
-`mode`, `detect_ready` and `commands` to create or update one, and
-`delete_commands` to remove one. `wm_run` with `action: "start"` and `kind`
-starts a custom configuration; `configSet` optionally chooses its environment
-set. Legacy dev/prod/build/setup actions still work. Only one configuration
-runs per app at a time; commands within it may run sequentially or in parallel.
+Run `workspace-manager mcp`. It talks to the background daemon through the
+daemon client (`wm-rpc`) and starts the daemon on demand, so there is nothing to
+run by hand. It identifies as an `agent` client: values marked `private` stay
+private, as for any external agent.
 
-A `wm_env` variable can be a choice: `set` it with `options` (`[{label, value}, ...]`)
-and optionally `selected` (a label); the first option is selected by default, and
-`value` always equals the selected option's. Passing `value` alone on a choice edits
-the selected option, `selected` alone switches it, and `options: []` makes it a plain
-value again. A private choice returns its labels but never its values, and its options
-and selection cannot be changed through MCP.
+Apps, workspaces, config sets and shared sets accept an id or a name; omit the
+app or workspace when there is only one. Ambiguity is reported instead of
+guessed.
 
-`wm_env` can replace or delete a private variable, and `wm_template` can edit or
-delete a private template, without reading the previous value.
-Omit `private` when updating to preserve the existing flag, or pass `private: true`.
-The stored value stays blank in lists, config details and write responses.
-Private items cannot be renamed or made public through MCP; use
-the GUI for those changes. New variables default to public unless `private: true`.
+## Reading: `wm_get`
 
-## Shared config
+```json
+{"query": "effective", "app": "api", "set": "staging"}
+```
 
-A workspace can own shared config sets of env vars. `wm_shared` edits them
-(`set`, `delete`, `create_set`, ...) and links an app config set to one:
-`link` takes `keys` (omit for all) from any shared set, whatever the names, and
-`replace: true` lets a shared variable overwrite an own one of the same name;
-`unlink` stops (`keep: true` keeps the variables as the app's own). A linked
-variable is read-only through `wm_env`, which refuses to change or delete it, and
-a `wm_shared` edit reaches every config set using it at once. Private shared values
-follow the same rules as private app variables: never returned, replaceable, not
-renamable or made public.
+| Query | Returns |
+|---|---|
+| `overview` | Workspaces, their apps and what runs. Start here. |
+| `workspaces`, `apps`, `app` | Lists, or one app with its config sets, active set detail and status |
+| `effective` | What a run starts from: the set's variables (own and linked shared, with `source`, option labels and the current `selected`), its run configurations and whether env scripts are set |
+| `sets`, `set`, `compare` (`set`, `with`) | Config sets |
+| `vars`, `shared` (`shared?`), `envScript` | Variables, shared sets, dynamic env scripts |
+| `runConfigs` (`kind?`), `scripts`, `templates` | Run configurations, package.json scripts, file templates |
+| `notes`, `noteImage` (`id`), `logo` | Notes and images |
+| `status`, `workspaceStatus`, `logs` (`commandId?`, `tail?`) | Runner state and recent output |
+| `diagnostics`, `wait` | See below |
+| `ports`, `file` (`path`), `blueprints`, `readyUrls`, `editors` | The rest |
 
-## Build
+## Changing and running: `wm_execute`
 
-For source changes, `src/tools/mod.rs` holds the registry and schema builders;
-`src/tools/<domain>.rs` holds each tool's schema and handler.
-`tests/fixtures/tools_list.json` pins the `tools/list` reply. See the
-[architecture map](../../docs/architecture.md).
+```json
+{
+  "app": "api",
+  "steps": [
+    {"op": "env.set", "key": "LOG_LEVEL", "value": "debug"},
+    {"op": "runConfig.save", "kind": "test", "name": "Tests", "mode": "sequential",
+     "commands": [{"script": "lint"}, {"script": "test"}]}
+  ],
+  "run": {
+    "base": "staging",
+    "env": {"DB_MODE": "local", "PORT": {"value": "3001"}, "DB_URL": "docker"},
+    "wait": {"for": "ready", "timeoutSeconds": 60}
+  }
+}
+```
+
+`workspace`, `app` and `set` at the top apply to every step that omits them. The
+full list of ops and their fields is in the tool description; in short:
+
+- `workspace.create|update|delete|reorder|pin|export|import`
+- `app.create|update|delete|reorder|openFolder|openInEditor` (`update` takes `excludeFromStartAll`)
+- `set.create|rename|activate|copy|delete` (`parts` is a comma list or `{env, templates, run_configs: true|false|[keys]}`)
+- `runConfig.save|delete` (a command is `{command}` or `{script}`, a package.json script run with the project's package manager)
+- `env.set|select|delete|import` (`select` takes `values: {KEY: option label}`)
+- `shared.createSet|renameSet|deleteSet|set|select|delete|link|unlink|refresh`
+- `envScript.set|clear|run|stop` (an app config set, or a shared set with `shared`)
+- `template.set|delete`, `note.save|delete`, `readyUrl.create|update|delete`
+- `blueprint.create|update|delete|createApp|sendInput|resolve|cancel`, `port.kill`
+- `run.start` (the `run` block), `run.stop`, `run.reload`, `run.startAll`, `run.stopAll`
+
+### How a call runs
+
+1. **Check.** Every step is checked first: ops and required fields, references
+   (app, set, workspace, shared set), labels and keys, private and shared rules.
+   When anything fails, nothing is written and the error names the step. A name
+   created or renamed by an earlier step of the same call is resolved when its
+   step runs.
+2. **Confirm near misses.** A name or label that does not match exactly but is
+   close (a typo, a prefix, `-` vs `_`, a different case in a variable name, an
+   option's value given instead of its label) is not guessed: the result is
+   `status: "needs_confirmation"` with `suggestions` (`requested`, `proposed`, the
+   available `options`) and a `token`. Ask the user, then call again with the same
+   arguments plus `confirm: token`, or with corrected names. A token is bound to
+   those exact arguments, is used once and expires after 10 minutes. Several
+   equally close candidates come back as `candidates`, without a token: the user
+   chooses. A case-only difference in an option label is fixed and reported in
+   `notes`. Nothing close at all is an error that lists what exists.
+3. **Run.** Steps run in order and stop at the first error. The error result lists
+   the steps that ran, the failing one and how many were skipped; earlier steps are
+   not rolled back.
+
+`dryRun: true` stops after the check and returns the plan, including each run's
+changes with their current (`from`) and new (`to`) values. Private values show as
+`(private)`.
+
+### Runs are temporary unless saved
+
+`run` (or a step `{"op": "run.start", ...}`):
+
+1. Starts from the base set: `base` (or `set`), else the app's active set.
+2. Takes a copy of its variables: the app's own and the linked shared ones.
+3. Applies `env` to the copy, for this run only. Each entry is a string (the
+   option label of a choice variable, else the value), `{"value": ...}`,
+   `{"selected": label}`, or `{"value": ..., "add": true}` for a variable the set
+   does not have. Linked shared variables can be changed for the run too; other
+   apps are not affected.
+4. Starts. `kind` picks the run configuration (a key or a name; default: `dev`
+   with commands, else one with readiness detection, else the first with
+   commands). `commands` (`[{command|script, label}]`) and `mode` replace the
+   configuration's commands for this run.
+
+Nothing is written: the daemon layers the changes over the set's variables and
+env script output, before the templates are filled (`runner.start`'s `overrides`).
+The run's status reports `temporary: true` and the changed keys (never values);
+the GUI shows the run as temporary. Reload keeps the changes.
+
+Saving is explicit:
+
+- `"persist": "update"` writes the changes to the base set's own variables.
+- `"persist": {"newSet": "name", "activate": true}` creates a set copied from
+  the base (linked to the same shared set), writes the changes there and runs it.
+- Linked shared variables are never written by `persist`; they are listed under
+  `notSaved`. `"persistShared": true` writes them to the shared set, which
+  changes every app linked to it.
+- `"start": false` saves without running. Temporary `commands` are never saved;
+  use `runConfig.save`.
+
+A private choice can be selected for a run, but its saved selection cannot be
+changed by an agent.
+
+`run.startAll` takes `env: {app: {KEY: change}}`: temporary changes per app, on
+each app's active set. Apps flagged "exclude from Start all" stay out.
+
+## Private values and shared config
+
+Private values are never returned (lists, results, dry runs). They can be
+replaced or deleted without reading them, but not renamed or made public. Omit
+`private` when updating to keep the flag. New variables are public unless
+`private: true`.
+
+A workspace owns shared config sets. `shared.link` links an app config set to
+one (all its variables, also ones added later; `replace: true` lets a shared
+variable overwrite an own one of the same name); `shared.unlink` stops
+(`keep: true` keeps the variables as the app's own). Linked variables are
+read-only through `env.*` (use `shared.set`/`shared.select`, which change every
+linked app at once, or `run.env` for one run).
+
+The dynamic environment script of an app config set or a shared set prints one
+JSON object of strings that is merged into the runtime environment. It never runs
+on start or reload: run the shared script first (`envScript.run` with `shared`),
+then the app script. Results stay in the daemon's memory and are never returned.
+
+## Waiting for a run
+
+`run.wait` (`true` or `{for, timeoutSeconds, readiness, commandIds}`) waits right
+after the start. For a run started earlier, use `wm_get`:
+
+```json
+{"query": "wait", "app": "my-app", "sessionId": "<from the run's status>", "until": "ready", "timeoutSeconds": 30}
+```
+
+The default `until: "ready"` waits until every selected command has a live URL or
+has exited successfully, with at least one live URL, so parallel
+frontend/backend commands are handled. For a worker that never prints a URL,
+select the web commands with `commandIds`, or use `readiness: "any"`.
+`until: "exit"` waits for the selected commands to finish.
+
+`reason` is `ready`, `completed`, `failed`, `stopped` or `timeout`. A selected
+process failure takes priority over readiness. Each URL has a `commandId`,
+`label` and `url`. Readiness is log-detected (ready-URL patterns), not an HTTP
+probe. An omitted `sessionId` binds to the current run; a replaced run is
+refused. The wait is capped at 60 seconds per call; a timeout leaves every
+process running, so call again with the same session id.
+
+## Diagnostics
+
+Use `wm_get` with `query: "diagnostics"` before reading raw logs. The default
+page has at most 10 problem summaries (`limit` up to 20). `commandId` and
+`severity` filter items. For context and stack traces pass an item's `id` and the
+returned `sessionId`; for the next page or new problems pass `cursor: nextCursor`
+and the same `sessionId`. An old session id is refused after a new run starts.
+
+Collection runs in the daemon as output arrives, independently of the terminal's
+1 MiB buffer. Compiler locations, JSON log levels, common error/warning patterns,
+Python tracebacks and Go/JavaScript stacks are recognized; runner failures are
+recorded directly and an intentional stop is not an error. Detection is
+heuristic: an empty list does not establish health. Only the latest run per app
+is kept (in SQLite, across daemon restarts), capped at 512 problem groups, 1 KiB
+per message and 8 KiB of context per group.
+
+## App notes
+
+`note.save` takes a required `title`, `content`, and `items` (`[{text, done}]`;
+`done: true` is crossed out). Omit `id` to create. Omit `image_data` to keep the
+image, `""` removes it, base64 PNG/JPEG/GIF replaces it (5 MB maximum). Notes
+belong to the app, across its config sets.
+
+## Build and tests
+
+`src/tools/get.rs` and `src/tools/execute.rs` hold the two tools (the query and
+op catalogs, with the daemon methods each one calls); `runplan.rs` the runs,
+`matcher.rs` the near-miss matching; the other modules are the handlers they
+dispatch to. `tests/fixtures/tools_list.json` pins the `tools/list` reply;
+regenerate it with `WM_UPDATE_FIXTURES=1 cargo test -p wm-mcp --test protocol`.
+See the [architecture map](../../docs/architecture.md).
 
 From the repo root:
 
@@ -60,13 +215,7 @@ From the repo root:
 .\build.ps1   # release exe -> build/bin-rust/workspace-manager.exe
 ```
 
-The result is `workspace-manager.exe` (GUI, MCP and daemon modes); MCP starts the
-same executable in `daemon` mode on demand. The Windows release is a GUI-subsystem
-executable; `mcp` works over the pipes the client provides.
-
 ## Configure a client
-
-Point any MCP client at the binary:
 
 ```json
 {
@@ -78,136 +227,5 @@ Point any MCP client at the binary:
 
 Claude Code: `claude mcp add workspace-manager -- C:/path/to/workspace-manager.exe mcp`
 
-Environment is inherited, so the server uses your normal data folder. Set
-`WM_DATA_DIR` to isolate it (same variable as the daemon and the GUI), or
-`WM_SOCKET` to point at a specific daemon socket.
-
-## Tools
-
-| Tool | What it does |
-|---|---|
-| `wm_overview` | Workspaces, their apps and runner states. Start here. |
-| `wm_app` | list, get (app + config + status), create, update, delete, reorder |
-| `wm_config` | Config sets: list, detail, create, rename, activate, copy, delete; command lists: get/save, package scripts |
-| `wm_env` | Env vars: list, set (upsert, with `options` and `selected` for a choice variable), delete, import |
-| `wm_env_script` | The dynamic environment script of an app config set or a shared set: get, set, clear, run, stop. Output is never returned |
-| `wm_shared` | A workspace's shared config: list, get, create_set, rename_set, delete_set, set/delete a variable, and link/unlink an app config set to a shared set |
-| `wm_template` | File templates: list, add, edit, delete |
-| `wm_wait` | Wait for process completion or ready URLs; handles parallel commands and selected command IDs |
-| `wm_diagnostics` | Detected errors/warnings for the current/latest run; incremental pages and per-problem context |
-| `wm_run` | run, build, setup, stop, reload, status, logs, startAll, stopAll (a whole workspace) |
-| `wm_blueprint` | Blueprints: list, show, create, update, delete, create_app (fails fast), resolve, cancel |
-| `wm_ports` | List listening ports, stop a process |
-| `wm_file` | Read a file inside an app's folder |
-| `wm_call` | Raw escape hatch: any daemon method available to an agent client |
-
-Apps, workspaces and config sets accept an id or a name; ambiguity is reported
-instead of guessed.
-
-Pass `configSet` directly to `wm_run` to choose the commands, environment and
-templates for that run without changing the app's active config set:
-
-```json
-{"action": "dev", "app": "my-app", "configSet": "staging"}
-```
-
-This works for `dev`, `prod`, `build`, `setup` and the legacy `run` alias.
-Omitting `configSet` uses the app's active set, as the GUI does. Each app still
-allows only one session at a time. Reload keeps an explicitly selected set;
-stop the app before starting it with a different set. `startAll` continues to
-use each app's active set.
-
-Raw daemon calls to `runner.dev`, `runner.prod`, `runner.build`, `runner.setup`
-and `runner.run` accept the optional numeric `configSetID` parameter.
-
-
-## Diagnostics
-
-Use `wm_diagnostics` before requesting raw logs:
-
-```json
-{"app":"my-app"}
-```
-
-The default page contains at most 10 problem summaries (maximum `limit`: 20),
-with run/config identity, error and warning group counts, and total occurrences.
-`commandId` and `severity` filter items; totals describe the whole run.
-For retained context/stack traces, pass an item's `id` and the returned `sessionId`.
-For the next page or new/updated problems, pass `cursor: nextCursor` and that same
-`sessionId`. Repeated problems update their count and revision, so they reappear
-in incremental results. An old session id is refused after a new run starts.
-
-Collection runs in the daemon as output arrives, independently of the terminal's
-1 MiB buffer. Compiler locations, JSON log levels, common error/warning patterns,
-Python tracebacks and Go/JavaScript stacks are recognized. Runner failures are
-recorded directly; an intentional Stop is not a process error. Detection is
-heuristic: an empty list does not establish health, and a successful rebuild does
-not automatically resolve earlier problems in the same run.
-
-Only the latest run per app is retained in SQLite, including after process exit
-and daemon restart; the next run replaces it and deleting the app removes it.
-Retention is capped at 512 distinct problem groups, 1 KiB per message and 8 KiB of
-context per group. `dropped` counts unretained problem occurrences after the cap;
-`contextTruncated` and `inputTruncated` identify shortened excerpts and oversized
-input. Snapshots are saved at most once per second and flushed when a run ends;
-a crash can lose the last second. A `persistenceError` means the live result is
-available but its latest snapshot could not be saved. Excerpts contain process
-output, with the same access as `wm_run` logs.
-
-GUI launch controls and worktrees always use the active config set without a
-second selector. GUI Reload uses the currently active set and keeps the serving
-kind and worktree. MCP Reload preserves an explicit per-run config override.
-
-
-## Waiting for a run
-
-After `wm_run` starts a run, pass its `sessionId` to `wm_wait`:
-
-```json
-{"app":"my-app","sessionId":"<from wm_run>","until":"ready","timeoutSeconds":30}
-```
-
-The default `until: "ready"` waits until every selected command has a live URL or
-has exited successfully, with at least one live URL. This handles parallel
-frontend/backend commands without returning just because the first server is
-ready. Successful setup commands do not need URLs. For a non-web worker that
-never prints a URL, select just the web commands with `commandIds`, or explicitly
-use `readiness: "any"` to return when any selected command has a live URL.
-
-Use `until: "exit"` for builds/setup or to wait for all selected commands to finish:
-
-```json
-{"app":"my-app","sessionId":"<from wm_run>","until":"exit","commandIds":[12,13],"timeoutSeconds":60}
-```
-
-`reason` is `ready`, `completed`, `failed`, `stopped`, or `timeout`. A selected
-process failure takes priority over readiness, even if another selected process
-already has a URL. Specific command selections ignore unrelated command failures;
-the full app status is still included. Each returned URL has a `commandId`,
-`label`, and `url`, so agents can choose the correct browser target. Exited/killed
-processes do not contribute live URLs.
-
-The tool uses the existing daemon runner events and ready-URL patterns, with a
-status refresh after each notification and a one-second fallback. Readiness is
-log-detected, not an HTTP health probe; idle output alone never counts as a URL.
-An app selection scopes the wait to that app, so simultaneous runs in other apps
-cannot supply its URLs. An omitted `sessionId` binds to the current run; a replaced
-run is refused rather than silently followed. Unknown command IDs are refused.
-
-The wait defaults to 30 seconds and is capped at 60 seconds per call. A timeout
-returns the latest status and leaves every process running. Call again with the
-same session id for a longer wait. No raw terminal logs are returned, and the tool
-does not open a browser. It only adds an MCP tool using existing daemon methods;
-no GUI or daemon API binding changes are needed.
-
-### App notes
-
-`wm_notes` lists, saves and deletes app notes, or reads an image as a data URL.
-Every note has a separate required `title`, `content`, and `items` array of
-`{text, done}` objects. `done: true` means completed/crossed out. Notes are shared
-across the app's config sets. Save with `id: 0` to create; existing ids replace
-text and checklist contents. Omit `image_data` to keep the image, send `""` to
-remove it, or send base64 PNG/JPEG/GIF to replace it (5 MB maximum).
-`image_path` points to a managed copy in `<data folder>/images/notes/`.
-The same operations are available via `wm_call` as `notes.list`, `notes.save`,
-`notes.delete` and `notes.image`, with `appID` and (except list) `id`.
+The environment is inherited, so the server uses your normal data folder. Set
+`WM_DATA_DIR` to isolate it, or `WM_SOCKET` to point at a specific daemon socket.

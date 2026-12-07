@@ -96,9 +96,16 @@ def mcp_round(app, warm_daemon, runs):
         ta = PERF()
         pipe.send({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         t2, resp = pipe.recv(2)
-        ntools = len(resp.get("result", {}).get("tools", []))
+        tools = resp.get("result", {}).get("tools", [])
+        ntools = len(tools)
+        # The overview: its own tool in the Go build, a wm_get query since the
+        # MCP server has two tools.
+        if any(t.get("name") == "wm_overview" for t in tools):
+            overview = {"name": "wm_overview", "arguments": {}}
+        else:
+            overview = {"name": "wm_get", "arguments": {"query": "overview"}}
         tb = PERF()
-        pipe.send({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "wm_overview", "arguments": {}}})
+        pipe.send({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": overview})
         t3, cresp = pipe.recv(3, timeout=40)
         ok = "result" in cresp and not cresp["result"].get("isError")
         init.append(t1 - t0)

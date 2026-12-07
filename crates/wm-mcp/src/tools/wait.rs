@@ -1,4 +1,4 @@
-//! `wm_wait` (port of `mcp/tools_wait.go`): waits for a run's URLs or
+//! Handlers behind `wm_get`/`wm_execute` (formerly the `wm_wait` tool; port of `mcp/tools_wait.go`): waits for a run's URLs or
 //! completion over the daemon's runner events, without reading logs.
 
 use std::collections::HashSet;
@@ -13,7 +13,7 @@ use wm_api::types::StatusEvent;
 use wm_api::{EVENT_RUNNER, Error, Event, SubscribeInput, errf, methods};
 use wm_rpc::Client;
 
-use super::{APP_REF_DESC, Output, Tool, go_escape, schema, str_prop};
+use super::{Output, go_escape};
 use crate::daemon::*;
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -55,28 +55,7 @@ impl WaitResult {
     }
 }
 
-pub fn tool() -> Tool {
-    Tool {
-        name: "wm_wait",
-        structured: true,
-        description: "Wait for the current run's URLs or process completion without reading logs. Tracks all app commands by default, or selected commandIds. Default readiness=all waits for every selected command to have a URL or exit successfully, with at least one live URL; readiness=any returns on the first live URL. Any selected process failure returns failed. until=exit waits for completion. Returns attributed URLs and the full runner status. Idle output alone is not URL readiness. Does not start, stop or open the app.".into(),
-        schema: schema(
-            "Wait for a run",
-            json!({
-                "app": str_prop(APP_REF_DESC),
-                "sessionId": str_prop("sessionId returned by wm_run; omit to bind to the current run. A replaced session is refused."),
-                "commandIds": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "integer", "minimum": 1}, "description": "Wait for these command processes only; omit for every command of the app. Other processes remain running."},
-                "until": {"type": "string", "enum": ["ready", "exit"], "description": "ready (default): wait for URLs or exit; exit: wait for selected commands to finish"},
-                "readiness": {"type": "string", "enum": ["all", "any"], "description": "all (default): every selected command must be ready or successfully finished; any: one live URL suffices. Select only web commands when workers have no URLs."},
-                "timeoutSeconds": {"type": "integer", "minimum": 1, "maximum": 60, "description": "Maximum wait, default 30 seconds, max 60. Timeout returns status and never stops processes; call again with the same sessionId."},
-            }),
-            &[],
-        ),
-        handler: |link, args| Box::pin(handle(link, args)),
-    }
-}
-
-async fn handle(link: DaemonLink, args: Args) -> Res<Output> {
+pub(super) async fn handle(link: DaemonLink, args: Args) -> Res<Output> {
     // Like Go's decode of a map: null scalars leave the default.
     let mut fields = args.clone();
     fields.retain(|_, v| !v.is_null());
@@ -151,7 +130,7 @@ pub trait WaitConn {
     fn closed(&self) -> impl Future<Output = ()> + Send;
 }
 
-struct ClientConn(Client);
+pub(super) struct ClientConn(pub(super) Client);
 
 impl WaitConn for ClientConn {
     async fn status(&self, app_id: i64) -> Result<StatusEvent, Error> {

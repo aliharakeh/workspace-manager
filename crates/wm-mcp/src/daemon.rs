@@ -205,7 +205,18 @@ pub async fn workspace_id_or_only(link: &DaemonLink, app: Option<&Value>, args: 
 }
 
 pub async fn resolve_workspace(link: &DaemonLink, arg: &str) -> Res<IdName> {
-    for w in all_workspaces(link).await? {
+    let all = all_workspaces(link).await?;
+    // No reference: the only workspace.
+    if arg.is_empty() {
+        return match all.as_slice() {
+            [only] => Ok(id_name(only)),
+            [] => Err(wm_api::errf!(NotFound, "there is no workspace yet")),
+            _ => Err(Error::failed(
+                "several workspaces: pass \"workspace\" (id or name)",
+            )),
+        };
+    }
+    for w in all {
         let id = int_of(&w, "id");
         let name = str_of(&w, "name");
         if arg == id.to_string() || equal_fold(name, arg) {

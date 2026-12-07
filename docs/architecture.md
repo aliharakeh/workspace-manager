@@ -47,10 +47,12 @@ copy). Workspace logos are files handled by `logos.rs`.
 ## MCP crate
 
 `lib.rs` starts the stdio server; `server.rs` is the JSON-RPC layer;
-`daemon.rs` holds the daemon connection and reference resolution. Each
-`tools/<domain>.rs` owns that tool's schema and handler together; `tools/mod.rs`
-has the registry and the schema builders. Permissions stay enforced by the
-daemon and the method registry.
+`daemon.rs` holds the daemon connection and reference resolution. There are two
+tools: `tools/get.rs` (`wm_get`, the query catalog) and `tools/execute.rs`
+(`wm_execute`, the op catalog, the check pass and confirmation tokens);
+`tools/runplan.rs` runs apps with temporary changes and `tools/matcher.rs` finds
+near misses. The other `tools/<domain>.rs` modules are the handlers they
+dispatch to. Permissions stay enforced by the daemon and the method registry.
 
 ## GUI crate
 

@@ -1,4 +1,4 @@
-//! The tool registry and the JSON-Schema builders (port of `mcp/tools.go`).
+//! The tool registry (`wm_get`, `wm_execute`) and shared helpers.
 //! `tools/<domain>.rs` holds each tool's schema and handler.
 
 use std::future::Future;
@@ -8,21 +8,28 @@ use serde_json::{Map, Value, json};
 
 use crate::daemon::{Args, DaemonLink, Res};
 
+// Two tools: `wm_get` (every read) and `wm_execute` (every change and run).
+// The domain modules below are their handlers, called with an `action`.
+
 mod app;
 mod blueprint;
-mod call;
 mod config;
 mod diagnostics;
 mod env;
 mod envscript;
+mod execute;
 mod file;
+mod get;
+mod matcher;
 mod notes;
 mod overview;
 mod ports;
 mod run;
+mod runplan;
 mod shared;
 mod template;
 mod wait;
+mod workspace;
 
 pub type BoxFut<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
@@ -86,57 +93,13 @@ pub struct Tool {
     pub handler: Handler,
     /// Also return the result as `structuredContent`.
     pub structured: bool,
+    /// MCP tool annotations (`readOnlyHint`, ...).
+    pub annotations: Option<Value>,
 }
-
-/// Builds a JSON-Schema object node.
-pub fn schema(desc: &str, props: Value, required: &[&str]) -> Value {
-    let mut s = Map::new();
-    s.insert("type".into(), json!("object"));
-    s.insert("description".into(), json!(desc));
-    s.insert("properties".into(), props);
-    if !required.is_empty() {
-        s.insert("required".into(), json!(required));
-    }
-    Value::Object(s)
-}
-
-pub fn str_prop(desc: &str) -> Value {
-    json!({"type": "string", "description": desc})
-}
-pub fn bool_prop(desc: &str) -> Value {
-    json!({"type": "boolean", "description": desc})
-}
-pub fn num_prop(desc: &str) -> Value {
-    json!({"type": "number", "description": desc})
-}
-pub fn arr_prop(desc: &str, item: &str) -> Value {
-    json!({"type": "array", "description": desc, "items": {"type": item}})
-}
-
-pub const APP_REF_DESC: &str = "app id or name; omit when there is exactly one app";
-pub const WS_REF_DESC: &str =
-    "workspace id or name; omit to cover all workspaces (or the only one)";
-pub const SET_REF_DESC: &str = "config set id or name; omit for the app's active set";
 
 /// Every tool, in the order `tools/list` reports them.
 pub fn all_tools() -> Vec<Tool> {
-    vec![
-        overview::tool(),
-        app::tool(),
-        config::tool(),
-        env::tool(),
-        envscript::tool(),
-        shared::tool(),
-        template::tool(),
-        notes::tool(),
-        run::tool(),
-        wait::tool(),
-        diagnostics::tool(),
-        blueprint::tool(),
-        ports::tool(),
-        file::tool(),
-        call::tool(),
-    ]
+    vec![get::tool(), execute::tool()]
 }
 
 pub fn find_tool(name: &str) -> Option<Tool> {
@@ -148,11 +111,15 @@ pub fn tool_schemas() -> Vec<Value> {
     all_tools()
         .into_iter()
         .map(|t| {
-            json!({
+            let mut v = json!({
                 "name": t.name,
                 "description": t.description,
                 "inputSchema": t.schema,
-            })
+            });
+            if let Some(a) = t.annotations {
+                v["annotations"] = a;
+            }
+            v
         })
         .collect()
 }
@@ -184,4 +151,18 @@ pub(crate) fn command_entries(items: &[Value]) -> Vec<Value> {
 /// Shorthand for the plain (unordered) handlers.
 pub(crate) fn out(v: Value) -> Res<Output> {
     Ok(Output::from(v))
+}
+
+/// Every daemon method a `wm_get` query or a `wm_execute` op calls. A test
+/// checks that it covers every method open to agents, so whatever the GUI can
+/// do over the daemon an agent can do too.
+pub fn covered_methods() -> Vec<&'static str> {
+    let mut all: Vec<&'static str> = get::QUERIES
+        .iter()
+        .flat_map(|q| q.methods.iter().copied())
+        .chain(execute::OPS.iter().flat_map(|o| o.methods.iter().copied()))
+        .collect();
+    all.sort_unstable();
+    all.dedup();
+    all
 }

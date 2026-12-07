@@ -1,9 +1,9 @@
-//! `wm_shared` (port of `mcp/tools_shared.go`).
+//! Handlers behind `wm_get`/`wm_execute` (formerly the `wm_shared` tool; port of `mcp/tools_shared.go`).
 
 use serde_json::{Map, Value, json};
 use wm_api::{Error, methods};
 
-use super::{APP_REF_DESC, Output, SET_REF_DESC, Tool, bool_prop, out, schema, str_prop};
+use super::{Output, out};
 use crate::daemon::*;
 
 /// Finds a workspace shared set by id or name.
@@ -41,41 +41,7 @@ pub(crate) async fn resolve_shared_set(
     ))
 }
 
-pub fn tool() -> Tool {
-    Tool {
-        name: "wm_shared",
-        description: concat!(
-            "A workspace's shared config: sets of env vars several apps can use (for example a database URL per environment). ",
-            "Edit them with set/delete; a change reaches every app config set that uses them at once. ",
-            "An app config set takes all of a shared set's variables (also ones added later) with link (any shared set, whatever the names) and stops with unlink; ",
-            "linked variables are read-only in the app (wm_env refuses them). Private values are never returned.",
-        )
-        .into(),
-        schema: schema(
-            "Workspace shared config",
-            json!({
-                "action": {"type": "string", "description": "list (shared sets), get (a set's variables and where they are used), create_set, rename_set, delete_set, set (create or update a variable), delete (a variable), link, unlink", "enum": ["list", "get", "create_set", "rename_set", "delete_set", "set", "delete", "link", "unlink"]},
-                "workspace": str_prop("workspace id or name; omit when the app or the only workspace tells it"),
-                "shared": str_prop("shared config set id or name"),
-                "name": str_prop("set name (create_set) or the new name (rename_set)"),
-                "key": str_prop("variable name (set/delete)"),
-                "value": str_prop("variable value (set; omit to keep the stored value on update)"),
-                "options": {"type": "array", "description": "make the variable a choice: its options in order (set); [] turns it back into a plain value", "items": {"type": "object", "properties": {"label": {"type": "string"}, "value": {"type": "string"}}, "required": ["label"]}},
-                "selected": str_prop("label of the option in use (set; needs options)"),
-                "private": bool_prop("make the value private: agents never see it (set); omit to keep the current flag; a private variable cannot be made public here"),
-                "app": str_prop(&format!("{APP_REF_DESC} (link/unlink)")),
-                "set": str_prop(&format!("{SET_REF_DESC} (link/unlink)")),
-                "replace": bool_prop("let a shared variable overwrite an own variable of the same name (link)"),
-                "keep": bool_prop("keep the shared variables as the app's own instead of deleting them (unlink)"),
-            }),
-            &["action"],
-        ),
-        handler: |link, args| Box::pin(handle(link, args)),
-        structured: false,
-    }
-}
-
-async fn handle(link: DaemonLink, args: Args) -> Res<Output> {
+pub(super) async fn handle(link: DaemonLink, args: Args) -> Res<Output> {
     let action = arg_str(&args, "action");
     let mut app = None;
     if action == "link" || action == "unlink" || !arg_str(&args, "app").is_empty() {

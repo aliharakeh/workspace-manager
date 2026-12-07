@@ -1,30 +1,12 @@
-//! `wm_ports` (port of `mcp/tools_ports.go`).
+//! Handlers behind `wm_get`/`wm_execute` (formerly the `wm_ports` tool; port of `mcp/tools_ports.go`).
 
 use serde_json::{Value, json};
 use wm_api::{Error, methods};
 
-use super::{Output, Tool, num_prop, out, schema};
+use super::{Output, out};
 use crate::daemon::*;
 
-pub fn tool() -> Tool {
-    Tool {
-        name: "wm_ports",
-        description: "Find local port conflicts and stop the process behind one.".into(),
-        schema: schema(
-            "Ports",
-            json!({
-                "action": {"type": "string", "description": "list, kill", "enum": ["list", "kill"]},
-                "port": num_prop("only this port (list)"),
-                "pid": num_prop("process id to stop (kill)"),
-            }),
-            &["action"],
-        ),
-        handler: |link, args| Box::pin(handle(link, args)),
-        structured: false,
-    }
-}
-
-async fn handle(link: DaemonLink, args: Args) -> Res<Output> {
+pub(super) async fn handle(link: DaemonLink, args: Args) -> Res<Output> {
     match arg_str(&args, "action") {
         "list" => {
             let mut res = link.call(methods::PORTS_LIST, Value::Null).await?;

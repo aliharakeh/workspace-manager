@@ -23,6 +23,9 @@ use wm_api::{
 use wm_rpc::{Client, Options};
 
 /// What the link tells the UI.
+// Events go one at a time through a channel; boxing the daemon event would
+// save nothing worth an allocation per event.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum LinkEvent {
     /// Connected (or reconnected): the UI must reload its lists and any open

@@ -237,6 +237,63 @@ pub struct StatusEvent {
     #[serde(skip_serializing_if = "is_default")]
     pub error: String,
     pub ts: i64,
+    /// The session runs with temporary changes (`runner.start` overrides) that
+    /// were never written to the config set.
+    #[serde(skip_serializing_if = "is_default")]
+    pub temporary: bool,
+    /// The variables changed for this run only (keys, never values).
+    #[serde(
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "null_default"
+    )]
+    pub overridden_keys: Vec<String>,
+}
+
+/// A temporary change to one variable for a single run: a new `value`, or
+/// the option `selected` (a label) of a choice variable. `add` allows a key
+/// the config set does not have.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RunVarOverride {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selected: Option<String>,
+    #[serde(skip_serializing_if = "is_default")]
+    pub add: bool,
+}
+
+/// Commands that replace the run configuration's commands for one run.
+/// An empty `mode` keeps the configuration's mode (sequential when there is
+/// no configuration).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RunCommandsOverride {
+    #[serde(skip_serializing_if = "is_default")]
+    pub mode: String,
+    #[serde(deserialize_with = "null_default")]
+    pub commands: Vec<RunCommandInput>,
+}
+
+/// Temporary changes applied on top of a config set for one run. They are
+/// layered last over the set's variables and the env script output, before
+/// the templates are filled, and are never written to the database.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RunOverrides {
+    #[serde(
+        skip_serializing_if = "std::collections::BTreeMap::is_empty",
+        deserialize_with = "null_default"
+    )]
+    pub vars: std::collections::BTreeMap<String, RunVarOverride>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commands: Option<RunCommandsOverride>,
+}
+
+impl RunOverrides {
+    pub fn is_empty(&self) -> bool {
+        self.vars.is_empty() && self.commands.is_none()
+    }
 }
 
 /// A chunk of terminal output of one run command. `data` is the raw bytes

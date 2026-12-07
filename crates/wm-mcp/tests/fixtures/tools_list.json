@@ -1,1 +1,266 @@
-{"jsonrpc":"2.0","id":2,"result":{"tools":[{"description":"List workspaces, their apps and what is currently running. Start here to discover the setup.","inputSchema":{"description":"Workspace overview","properties":{"workspace":{"description":"optional: workspace id or name; omit to cover all workspaces (or the only one)","type":"string"}},"type":"object"},"name":"wm_overview"},{"description":"Manage apps: list, inspect (with config sets and runner status), create, rename/move, delete, reorder.","inputSchema":{"description":"App management","properties":{"action":{"description":"list, get, create, update, delete, reorder","enum":["list","get","create","update","delete","reorder"],"type":"string"},"app":{"description":"app id or name; omit when there is exactly one app","type":"string"},"ids":{"description":"ordered app ids or names (reorder)","items":{"type":"string"},"type":"array"},"name":{"description":"new app name (create/update)","type":"string"},"path":{"description":"project folder (create: required; update: new path)","type":"string"},"workspace":{"description":"workspace id or name; omit to cover all workspaces (or the only one) (for list/create/reorder)","type":"string"}},"required":["action"],"type":"object"},"name":"wm_app"},{"description":"Manage config sets and custom named run configurations. Configuration keys stay stable across renames.","inputSchema":{"description":"Config sets and command lists","properties":{"action":{"description":"list, detail, create, rename, activate, copy, delete, list_commands, get_commands, save_commands, delete_commands, scripts","enum":["list","detail","create","rename","activate","copy","delete","get_commands","save_commands","list_commands","delete_commands","scripts"],"type":"string"},"app":{"description":"app id or name; omit when there is exactly one app","type":"string"},"commands":{"description":"command lines in order (save_commands)","items":{"properties":{"command":{"type":"string"},"label":{"type":"string"}},"type":"object"},"type":"array"},"detect_ready":{"description":"save_commands: detect ready URLs and idle activity; independent of the configuration name","type":"boolean"},"from":{"description":"source config set id or name (create/copy)","type":"string"},"kind":{"description":"stable run configuration key (get_commands/save_commands/delete_commands); arbitrary key for new configurations; list_commands returns keys","type":"string"},"mode":{"description":"parallel or sequential (save_commands)","type":"string"},"name":{"description":"name for a config set (create/rename) or run configuration (save_commands)","type":"string"},"noActivate":{"description":"do not make the new set active (create)","type":"boolean"},"parts":{"description":"comma list: env,templates,run_configs (legacy dev,prod,build,setup also supported) (create/copy, default all)","type":"string"},"set":{"description":"config set id or name; omit for the app's active set","type":"string"}},"required":["action"],"type":"object"},"name":"wm_config"},{"description":"Manage an app's environment variables on any config set (the active one by default). A variable can be a choice: give it options (label/value pairs) and the one in use is selected, the first by default; its value is always the selected option's. Private values can be replaced, but are never returned or made public by this MCP server.","inputSchema":{"description":"Environment variables","properties":{"action":{"description":"list, set (create or update), delete, import","enum":["list","set","delete","import"],"type":"string"},"app":{"description":"app id or name; omit when there is exactly one app","type":"string"},"configSet":{"description":"alias of set","type":"string"},"file":{"description":".env or YAML file to import (import)","type":"string"},"key":{"description":"variable name (set/delete)","type":"string"},"options":{"description":"make the variable a choice: its options in order, replacing any existing ones; [] turns it back into a plain value (set)","items":{"properties":{"label":{"type":"string"},"value":{"type":"string"}},"required":["label"],"type":"object"},"type":"array"},"private":{"description":"make the value private: agents never see it (set); omit to keep the current flag; a private variable cannot be made public here","type":"boolean"},"selected":{"description":"label of the option in use; omit to keep the current one (the first for new options) (set; needs options)","type":"string"},"set":{"description":"config set id or name; omit for the app's active set (all actions work on any set without activating it)","type":"string"},"value":{"description":"variable value (set; omit to keep the stored value on update)","type":"string"}},"required":["action"],"type":"object"},"name":"wm_env"},{"description":"The dynamic environment script of an app config set or of a workspace shared set: a command that prints one JSON object of strings, merged into the runtime environment of every start. get reads it, set saves it (omitted fields keep their stored value), clear disables it, run executes it now with the saved configuration, stop ends the script that is running (no target needed; a script also stops by itself at its timeout). Target an app config set with app/set, or a shared set with shared (+ workspace). A script never runs on start or reload: run the shared script first, then the app script. Results stay in the daemon's memory and are never returned or stored. App scripts run in the app's project folder; a shared script runs in its directory (absolute, or relative to the first linked app's folder; empty = that folder). Keep credentials out of the command.","inputSchema":{"description":"Dynamic environment script","properties":{"action":{"description":"get, set, clear, run, stop","enum":["get","set","clear","run","stop"],"type":"string"},"app":{"description":"app id or name; omit when there is exactly one app (app config set)","type":"string"},"command":{"description":"the script command, run with cmd.exe on Windows and sh elsewhere, no interactive input (set)","type":"string"},"configSet":{"description":"alias of set","type":"string"},"directory":{"description":"working directory (set); shared script only: absolute, or relative to the first linked app folder; empty = that folder","type":"string"},"set":{"description":"config set id or name; omit for the app's active set (app config set; works on any set without activating it)","type":"string"},"shared":{"description":"shared config set id or name: targets the shared set's script instead of an app config set","type":"string"},"timeout":{"description":"timeout in seconds, 1 to 600, 30 by default (set)","type":"number"},"workspace":{"description":"workspace id or name (shared sets only; omit when the app or the only workspace tells it)","type":"string"}},"required":["action"],"type":"object"},"name":"wm_env_script"},{"description":"A workspace's shared config: sets of env vars several apps can use (for example a database URL per environment). Edit them with set/delete; a change reaches every app config set that uses them at once. An app config set takes all of a shared set's variables (also ones added later) with link (any shared set, whatever the names) and stops with unlink; linked variables are read-only in the app (wm_env refuses them). Private values are never returned.","inputSchema":{"description":"Workspace shared config","properties":{"action":{"description":"list (shared sets), get (a set's variables and where they are used), create_set, rename_set, delete_set, set (create or update a variable), delete (a variable), link, unlink","enum":["list","get","create_set","rename_set","delete_set","set","delete","link","unlink"],"type":"string"},"app":{"description":"app id or name; omit when there is exactly one app (link/unlink)","type":"string"},"keep":{"description":"keep the shared variables as the app's own instead of deleting them (unlink)","type":"boolean"},"key":{"description":"variable name (set/delete)","type":"string"},"name":{"description":"set name (create_set) or the new name (rename_set)","type":"string"},"options":{"description":"make the variable a choice: its options in order (set); [] turns it back into a plain value","items":{"properties":{"label":{"type":"string"},"value":{"type":"string"}},"required":["label"],"type":"object"},"type":"array"},"private":{"description":"make the value private: agents never see it (set); omit to keep the current flag; a private variable cannot be made public here","type":"boolean"},"replace":{"description":"let a shared variable overwrite an own variable of the same name (link)","type":"boolean"},"selected":{"description":"label of the option in use (set; needs options)","type":"string"},"set":{"description":"config set id or name; omit for the app's active set (link/unlink)","type":"string"},"shared":{"description":"shared config set id or name","type":"string"},"value":{"description":"variable value (set; omit to keep the stored value on update)","type":"string"},"workspace":{"description":"workspace id or name; omit when the app or the only workspace tells it","type":"string"}},"required":["action"],"type":"object"},"name":"wm_shared"},{"description":"Manage an app's file templates (generated config files) on any config set (the active one by default). At run start each template is rendered into its file (relative to the app folder): an existing file is replaced and restored when the run stops; a file (or folder) that does not exist yet is created and removed when the run stops.","inputSchema":{"description":"File templates","properties":{"action":{"description":"list, add, edit, delete","enum":["list","add","edit","delete"],"type":"string"},"app":{"description":"app id or name; omit when there is exactly one app","type":"string"},"content":{"description":"template content, with {{placeholders}} (add/edit)","type":"string"},"file":{"description":"project-relative file path, e.g. .env.local (add/edit/delete)","type":"string"},"private":{"description":"make the content private: agents never see it (add/edit)","type":"boolean"},"set":{"description":"config set id or name; omit for the app's active set (all actions work on any set without activating it)","type":"string"}},"required":["action"],"type":"object"},"name":"wm_template"},{"description":"Manage titled app notes with text, an image and/or checklist items. Each item has text and a done boolean; done means crossed out. Images are copied beside the database and image_path is the managed absolute path. Save replaces title/content/items; omit image_data to retain the image, use an empty string to remove it. Notes belong to the app, across config sets.","inputSchema":{"description":"App notes","properties":{"action":{"enum":["list","save","delete","image"],"type":"string"},"app":{"description":"app id or name; omit when there is exactly one app","type":"string"},"content":{"description":"note text on save","type":"string"},"id":{"description":"note id; omit or 0 to create on save","type":"number"},"image_data":{"description":"base64 PNG/JPEG/GIF, maximum 5 MB decoded; empty removes image; omit retains it","type":"string"},"items":{"items":{"description":"Checklist item","properties":{"done":{"description":"completed/crossed out","type":"boolean"},"text":{"description":"item text","type":"string"}},"required":["text","done"],"type":"object"},"type":"array"},"title":{"description":"required note title on save","type":"string"}},"required":["action"],"type":"object"},"name":"wm_notes"},{"description":"Run, build and stop apps; check runner status; read recent terminal output. Use wm_wait for completion or ready URLs, and wm_diagnostics for detected errors/warnings without downloading logs. Select a configSet for each start without changing the app's active set. An app runs one session at a time.","inputSchema":{"description":"Runner","properties":{"action":{"description":"start (custom configuration key), dev, prod, build, setup, stop, reload, status, logs (run is a legacy alias for dev); startAll and stopAll act on every app of a workspace","enum":["start","dev","prod","run","build","setup","stop","reload","status","logs","startAll","stopAll"],"type":"string"},"app":{"description":"app id or name; omit when there is exactly one app","type":"string"},"commandId":{"description":"only this command id (logs)","type":"number"},"configSet":{"description":"config set id or name for start, dev, prod, run, build or setup; omit for the active set; does not activate it","type":"string"},"exclude":{"description":"apps to leave out, by name or id (startAll, stopAll); apps flagged \"exclude from Start all\" are always left out of startAll","items":{"type":"string"},"type":"array"},"kind":{"description":"start: stable run configuration key, returned by wm_config list_commands","type":"string"},"sequential":{"description":"startAll: start the apps one after another instead of together","type":"boolean"},"tail":{"description":"only the last N bytes of each command's output (logs)","type":"number"},"workspace":{"description":"workspace name or id (startAll, stopAll)","type":"string"}},"required":["action"],"type":"object"},"name":"wm_run"},{"description":"Wait for the current run's URLs or process completion without reading logs. Tracks all app commands by default, or selected commandIds. Default readiness=all waits for every selected command to have a URL or exit successfully, with at least one live URL; readiness=any returns on the first live URL. Any selected process failure returns failed. until=exit waits for completion. Returns attributed URLs and the full runner status. Idle output alone is not URL readiness. Does not start, stop or open the app.","inputSchema":{"description":"Wait for a run","properties":{"app":{"description":"app id or name; omit when there is exactly one app","type":"string"},"commandIds":{"description":"Wait for these command processes only; omit for every command of the app. Other processes remain running.","items":{"minimum":1,"type":"integer"},"minItems":1,"type":"array","uniqueItems":true},"readiness":{"description":"all (default): every selected command must be ready or successfully finished; any: one live URL suffices. Select only web commands when workers have no URLs.","enum":["all","any"],"type":"string"},"sessionId":{"description":"sessionId returned by wm_run; omit to bind to the current run. A replaced session is refused.","type":"string"},"timeoutSeconds":{"description":"Maximum wait, default 30 seconds, max 60. Timeout returns status and never stops processes; call again with the same sessionId.","maximum":60,"minimum":1,"type":"integer"},"until":{"description":"ready (default): wait for URLs or exit; exit: wait for selected commands to finish","enum":["ready","exit"],"type":"string"}},"type":"object"},"name":"wm_wait"},{"description":"Read detected errors and warnings from the app's current/latest run, retained independently of terminal scrollback and across daemon restarts. Returns small summaries; use id and sessionId for retained stack/context. Patterns cannot detect every error or establish health; problems are historical, not automatically resolved. Only the latest run per app is kept.","inputSchema":{"description":"Diagnostics","properties":{"app":{"description":"app id or name; omit when there is exactly one app","type":"string"},"commandId":{"description":"filter by command id","type":"number"},"cursor":{"description":"revision from nextCursor; fetch new or updated groups after this revision (repeated problems reappear)","type":"number"},"id":{"description":"retrieve one diagnostic with its retained context; requires sessionId","type":"number"},"limit":{"description":"page size, default 10, maximum 20","type":"number"},"sessionId":{"description":"sessionId from the previous result; required with cursor or id to avoid mixing runs","type":"string"},"severity":{"enum":["error","warning"],"type":"string"}},"type":"object"},"name":"wm_diagnostics"},{"description":"Blueprints: the recipes that scaffold new apps. Creating an app runs synchronously and fails fast on the first failing command.","inputSchema":{"description":"Blueprints","properties":{"action":{"description":"list, show, create, update, delete, create_app, resolve, cancel","enum":["list","show","create","update","delete","create_app","resolve","cancel"],"type":"string"},"blueprint":{"description":"blueprint id or name","type":"string"},"commands":{"description":"shell lines in order; {{app_name}}, {{folder_name}} and {{app_dir}} are substituted (create/update)","items":{"properties":{"command":{"type":"string"},"label":{"type":"string"}},"type":"object"},"type":"array"},"createFolder":{"description":"commands run in the parent folder and the app folder is created first (create/update, default true)","type":"boolean"},"decision":{"description":"skip or abort (resolve)","enum":["skip","abort"],"type":"string"},"description":{"description":"one sentence about what the blueprint creates (create/update)","type":"string"},"folder":{"description":"folder name (create_app, default: slug of the app name)","type":"string"},"name":{"description":"blueprint name (create) or new app name (create_app)","type":"string"},"parent":{"description":"parent folder for the new app (create_app, required)","type":"string"},"runID":{"description":"run id to answer or stop (resolve/cancel)","type":"string"},"sampleName":{"description":"example app name for the new-app dialog (create/update)","type":"string"},"workspace":{"description":"workspace id or name; omit to cover all workspaces (or the only one) (create_app)","type":"string"}},"required":["action"],"type":"object"},"name":"wm_blueprint"},{"description":"Find local port conflicts and stop the process behind one.","inputSchema":{"description":"Ports","properties":{"action":{"description":"list, kill","enum":["list","kill"],"type":"string"},"pid":{"description":"process id to stop (kill)","type":"number"},"port":{"description":"only this port (list)","type":"number"}},"required":["action"],"type":"object"},"name":"wm_ports"},{"description":"Read a file inside an app's project folder. Settings, git and opening URLs are GUI-only and not available here.","inputSchema":{"description":"Read an app file","properties":{"app":{"description":"app id or name; omit when there is exactly one app","type":"string"},"path":{"description":"file inside the app, relative to the app folder","type":"string"}},"required":["path"],"type":"object"},"name":"wm_file"},{"description":"Call any daemon method available to an agent client directly with raw params. Escape hatch for what the curated tools do not cover; prefer them when they fit.","inputSchema":{"description":"Raw daemon call","properties":{"method":{"description":"daemon method, e.g. apps.list (see wm_call with method \"\" for the full list)","type":"string"},"params":{"description":"method params object","type":"object"}},"required":["method"],"type":"object"},"name":"wm_call"}]}}
+{
+  "id": 2,
+  "jsonrpc": "2.0",
+  "result": {
+    "tools": [
+      {
+        "annotations": {
+          "readOnlyHint": true
+        },
+        "description": "Read anything from workspace-manager; never changes anything. Apps, workspaces and sets accept an id or a name (omit app or workspace when there is only one). Private values are blank. Queries — overview: workspaces, their apps and what runs (workspace?); start here; workspaces: all workspaces; apps: apps (workspace?); app: an app with its config sets, active set detail and status (app); effective: what a run starts from: a set's variables (own and linked shared, with option labels and the selection), run configurations and env scripts (app, set?); sets: the app's config sets (app); set: a config set in detail (app, set?); compare: differences between two config sets (app, set (default active), with); vars: a set's variables (app, set?); shared: the workspace's shared sets, or one with its variables and links (workspace?, shared?); envScript: a dynamic environment script (app + set?, or shared); runConfigs: run configurations, or one (app, set?, kind?); scripts: package.json scripts and the package manager (app); templates: file templates (app, set?); notes: app notes (app); noteImage: a note's image (app, id); logo: a workspace logo (workspace); status: runner status (app); workspaceStatus: runner status of every app (workspace?); logs: recent terminal output (app, commandId?, tail? bytes); diagnostics: detected errors and warnings of the latest run (app, sessionId?, commandId?, severity?, cursor?, limit?, id?); wait: wait for ready URLs or exit (app, sessionId?, until? ready|exit, readiness? all|any, commandIds?, timeoutSeconds? max 60); ports: listening ports (port?); file: a file inside the app's folder (app, path); blueprints: blueprints, or one (blueprint?); readyUrls: ready-URL patterns; editors: editors an app can be opened in",
+        "inputSchema": {
+          "description": "A read",
+          "properties": {
+            "app": {
+              "type": "string"
+            },
+            "blueprint": {
+              "type": "string"
+            },
+            "commandId": {
+              "type": "number"
+            },
+            "id": {
+              "type": "number"
+            },
+            "kind": {
+              "description": "run configuration key (runConfigs)",
+              "type": "string"
+            },
+            "path": {
+              "description": "file relative to the app folder (file)",
+              "type": "string"
+            },
+            "port": {
+              "type": "number"
+            },
+            "query": {
+              "enum": [
+                "overview",
+                "workspaces",
+                "apps",
+                "app",
+                "effective",
+                "sets",
+                "set",
+                "compare",
+                "vars",
+                "shared",
+                "envScript",
+                "runConfigs",
+                "scripts",
+                "templates",
+                "notes",
+                "noteImage",
+                "logo",
+                "status",
+                "workspaceStatus",
+                "logs",
+                "diagnostics",
+                "wait",
+                "ports",
+                "file",
+                "blueprints",
+                "readyUrls",
+                "editors"
+              ],
+              "type": "string"
+            },
+            "sessionId": {
+              "type": "string"
+            },
+            "set": {
+              "description": "config set id or name; omit for the active one",
+              "type": "string"
+            },
+            "shared": {
+              "description": "shared set id or name",
+              "type": "string"
+            },
+            "tail": {
+              "type": "number"
+            },
+            "with": {
+              "description": "the other config set (compare)",
+              "type": "string"
+            },
+            "workspace": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "query"
+          ],
+          "type": "object"
+        },
+        "name": "wm_get"
+      },
+      {
+        "annotations": {
+          "destructiveHint": true,
+          "readOnlyHint": false
+        },
+        "description": "Change anything and run apps, as one JSON document. `run` (or a step {\"op\": \"run.start\", ...}) runs an app from a base config set (`base`, else the active set) with temporary changes that are never stored: `env` maps a variable to a string (a choice's option label, else the value), {\"value\"} or {\"selected\"}, with add: true for a variable the set lacks; linked shared variables can be changed for the run too. `commands` ([{command|script, label}]) and `mode` replace the configuration's commands for this run. `kind` picks the run configuration (default: dev, else the first with commands). `persist`: \"update\" saves the changes into the base set, {\"newSet\": name, \"activate\": bool} into a new set copied from it; linked shared variables are saved only with persistShared: true (that changes every linked app). start: false only saves. `wait`: true or {for: ready|exit, timeoutSeconds (max 60)}. Every step is checked before anything is written. When a name or label does not match exactly, the result is status \"needs_confirmation\" with suggestions and a token: ask the user, then call again with the same arguments plus confirm: token (or with the corrected names). No match at all is an error listing what exists. Steps then run in order and stop at the first error. dryRun: true only checks and shows the plan. workspace, app and set at the top apply to every step that omits them. Read first with wm_get (query: effective). Private values are never returned; they can be replaced, not renamed or made public. Other ops — workspace.create: name, color?, logo? (image file) or logoData? (base64); workspace.update: workspace, name?, color? (\"\" clears), logo?/logoData? (\"\" removes); workspace.delete: workspace; workspace.reorder: ids (workspace names or ids, in order); workspace.pin: workspace, pinned? (default true); workspace.export: workspace, file (bundle to write), secrets? (exclude|placeholder); workspace.import: file (bundle), name?, baseFolder?, folders? ({appKey: folder}), preview?; app.create: name, path, workspace?; app.update: app, name?, path?, excludeFromStartAll?; app.delete: app; app.reorder: ids (app names or ids, in order), workspace?; app.openFolder: app; app.openInEditor: app, editor (id from wm_get editors); set.create: app, name, from? (copy from this set), parts? (\"env,templates,run_configs\" or {env, templates, run_configs: true|false|[keys]}), noActivate?; set.rename: app, set, name; set.activate: app, set; set.copy: app, set (target), from, parts?; set.delete: app, set; runConfig.save: app, set?, kind (stable key), name?, mode? (sequential|parallel), detect_ready?, commands? ([{command|script, label?}]; script = a package.json script); runConfig.delete: app, set?, kind; env.set: app, set?, key, value?, options? ([{label, value}]; [] = plain), selected?, private?; env.select: app, set?, values ({KEY: option label}); saves the selection of choice variables; env.delete: app, set?, key; env.import: app, set?, file (.env or YAML); shared.createSet: workspace?, name; shared.renameSet: shared, name; shared.deleteSet: shared; shared.set: shared, key, value?, options?, selected?, private? (changes every linked app); shared.select: shared, values ({KEY: option label}) (changes every linked app); shared.delete: shared, key; shared.link: app, set?, shared, replace?; shared.unlink: app, set?, keep?; shared.refresh: (re-checks every link); envScript.set: app + set?, or shared (+ workspace?); command?, directory?, timeout?; envScript.clear: app + set?, or shared; envScript.run: app + set?, or shared (run the shared script first); envScript.stop: (stops the running script); template.set: app, set?, file, content?, private? (adds or edits); template.delete: app, set?, file; note.save: app, id? (omit to create), title, content?, items? ([{text, done}]), image_data?; note.delete: app, id; readyUrl.create: label, pattern (regex), flags?; readyUrl.update: id, label?, pattern?, flags?; readyUrl.delete: id; blueprint.create: name, description?, sampleName?, createFolder?, commands; blueprint.update: blueprint, name?, description?, sampleName?, createFolder?, commands?; blueprint.delete: blueprint; blueprint.createApp: blueprint, name, parent, folder?, workspace?; blueprint.sendInput: runID, data; blueprint.resolve: runID, decision (skip|abort); blueprint.cancel: runID; port.kill: pid; run.stop: app; run.reload: app (keeps the set and temporary changes); run.startAll: workspace?, exclude? ([apps]), sequential?, env? ({app: {KEY: change}}, temporary, on each active set); run.stopAll: workspace?, exclude?",
+        "inputSchema": {
+          "description": "Ordered changes and runs",
+          "properties": {
+            "app": {
+              "description": "default app id or name for the steps",
+              "type": "string"
+            },
+            "confirm": {
+              "description": "the token of a needs_confirmation result, with the same arguments",
+              "type": "string"
+            },
+            "dryRun": {
+              "description": "check and show the plan; write nothing",
+              "type": "boolean"
+            },
+            "run": {
+              "description": "run an app after the steps",
+              "properties": {
+                "app": {
+                  "type": "string"
+                },
+                "base": {
+                  "description": "config set id or name to start from; omit for the active set",
+                  "type": "string"
+                },
+                "commands": {
+                  "items": {
+                    "properties": {
+                      "command": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "script": {
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "env": {
+                  "description": "{KEY: \"label or value\" | {value} | {selected} | {value, add: true}}",
+                  "type": "object"
+                },
+                "kind": {
+                  "description": "run configuration key or name",
+                  "type": "string"
+                },
+                "mode": {
+                  "enum": [
+                    "sequential",
+                    "parallel"
+                  ],
+                  "type": "string"
+                },
+                "persist": {
+                  "description": "\"update\" or {\"newSet\": name, \"activate\": bool}"
+                },
+                "persistShared": {
+                  "type": "boolean"
+                },
+                "start": {
+                  "description": "false: only save (needs persist)",
+                  "type": "boolean"
+                },
+                "wait": {
+                  "description": "true or {for: ready|exit, timeoutSeconds, readiness: all|any, commandIds}"
+                }
+              },
+              "type": "object"
+            },
+            "set": {
+              "description": "default config set id or name for the steps (the run's base)",
+              "type": "string"
+            },
+            "steps": {
+              "description": "changes, in order",
+              "items": {
+                "properties": {
+                  "op": {
+                    "enum": [
+                      "workspace.create",
+                      "workspace.update",
+                      "workspace.delete",
+                      "workspace.reorder",
+                      "workspace.pin",
+                      "workspace.export",
+                      "workspace.import",
+                      "app.create",
+                      "app.update",
+                      "app.delete",
+                      "app.reorder",
+                      "app.openFolder",
+                      "app.openInEditor",
+                      "set.create",
+                      "set.rename",
+                      "set.activate",
+                      "set.copy",
+                      "set.delete",
+                      "runConfig.save",
+                      "runConfig.delete",
+                      "env.set",
+                      "env.select",
+                      "env.delete",
+                      "env.import",
+                      "shared.createSet",
+                      "shared.renameSet",
+                      "shared.deleteSet",
+                      "shared.set",
+                      "shared.select",
+                      "shared.delete",
+                      "shared.link",
+                      "shared.unlink",
+                      "shared.refresh",
+                      "envScript.set",
+                      "envScript.clear",
+                      "envScript.run",
+                      "envScript.stop",
+                      "template.set",
+                      "template.delete",
+                      "note.save",
+                      "note.delete",
+                      "readyUrl.create",
+                      "readyUrl.update",
+                      "readyUrl.delete",
+                      "blueprint.create",
+                      "blueprint.update",
+                      "blueprint.delete",
+                      "blueprint.createApp",
+                      "blueprint.sendInput",
+                      "blueprint.resolve",
+                      "blueprint.cancel",
+                      "port.kill",
+                      "run.start",
+                      "run.stop",
+                      "run.reload",
+                      "run.startAll",
+                      "run.stopAll"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "op"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "workspace": {
+              "description": "default workspace id or name for the steps",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "name": "wm_execute"
+      }
+    ]
+  }
+}
