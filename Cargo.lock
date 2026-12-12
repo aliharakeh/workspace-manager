@@ -8608,6 +8608,7 @@ dependencies = [
  "two-face",
  "wm-api",
  "wm-git",
+ "wm-native",
  "wm-rpc",
 ]
 

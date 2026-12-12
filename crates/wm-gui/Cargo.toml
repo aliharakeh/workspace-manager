@@ -7,6 +7,7 @@ version.workspace = true
 wm-api.workspace = true
 wm-rpc = { path = "../wm-rpc" }
 wm-git = { path = "../wm-git" }
+wm-native = { path = "../wm-native" }
 jiff = "1"
 serde.workspace = true
 serde_json.workspace = true

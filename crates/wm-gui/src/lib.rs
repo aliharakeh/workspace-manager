@@ -44,6 +44,7 @@ pub use term::TermState;
 
 /// Opens the main window and blocks until the app quits.
 pub fn run() {
+    panels::graphics::record_startup_preference();
     let (link, events) = Link::start();
     gpui_platform::application()
         .with_assets(ui::Assets)

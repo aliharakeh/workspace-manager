@@ -27,15 +27,17 @@ pub enum SettingsTab {
     Blueprints,
     Shortcuts,
     Notifications,
+    Graphics,
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 5] = [
+    pub const ALL: [SettingsTab; 6] = [
         SettingsTab::Ports,
         SettingsTab::ReadyUrls,
         SettingsTab::Blueprints,
         SettingsTab::Shortcuts,
         SettingsTab::Notifications,
+        SettingsTab::Graphics,
     ];
 }
 
@@ -119,6 +121,7 @@ panels!(
     blueprints,
     notifications,
     shortcuts,
+    graphics,
 );
 
 /// The panel registered for a placement.

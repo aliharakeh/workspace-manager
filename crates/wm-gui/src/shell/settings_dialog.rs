@@ -100,7 +100,7 @@ impl Render for SettingsDialog {
                     .pb_3()
                     .text_sm()
                     .text_color(theme.muted_foreground)
-                    .child("Manage listening ports, app blueprints, keyboard shortcuts, system notifications, and how Workspace Manager detects ready URLs from logs."),
+                    .child("Manage listening ports, app blueprints, keyboard shortcuts, system notifications, the rendering GPU, and how Workspace Manager detects ready URLs from logs."),
             )
             .child(
                 h_flex()

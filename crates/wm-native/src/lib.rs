@@ -5,6 +5,7 @@ mod browser;
 mod editor;
 mod error;
 mod folder;
+mod gpu;
 mod notify;
 mod ports;
 mod process;
@@ -21,6 +22,10 @@ pub use browser::open_url;
 pub use editor::{Editor, editors, open_in_editor};
 pub use error::{Error, Result};
 pub use folder::open_folder;
+pub use gpu::{
+    GpuPreference, gpu_preference, gpu_preference_supported, parse_gpu_preference,
+    set_gpu_preference, with_gpu_preference,
+};
 pub use notify::notify;
 pub use ports::{
     ListeningProcess, USER_PORT_MAX, USER_PORT_MIN, list_listening_processes, parse_lsof,
