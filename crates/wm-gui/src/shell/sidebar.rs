@@ -59,6 +59,9 @@ impl Sidebar {
             cx.observe(&stores.runner, |_, _, cx| cx.notify()),
             cx.observe(&stores.local, |_, _, cx| cx.notify()),
             cx.observe(&stores.nav, |_, _, cx| cx.notify()),
+            // The shell renders this view cached: a theme change must repaint it
+            // even when no store changed (system appearance switch).
+            cx.observe_global::<gpui_component::Theme>(|_, cx| cx.notify()),
         ];
         // Opening a workspace (from the palette, a link or a click) expands it.
         let local = stores.local.clone();
@@ -124,11 +127,33 @@ impl Sidebar {
         let route = stores.route(cx);
         let id = ws.id;
         let expanded = !stores.local.read(cx).is_collapsed(id);
-        let apps = stores.apps.read(cx).apps(id);
-        let (running_here, statuses) = {
+        // Only what the rows show, borrowed from the stores: no clone of the
+        // apps or of every status per frame.
+        let apps: Vec<(i64, SharedString, bool, gpui::AnyElement)> = {
             let r = stores.runner.read(cx);
-            let running = apps.iter().filter(|a| r.is_running(a.id)).count();
-            (running, r.status.clone())
+            stores
+                .apps
+                .read(cx)
+                .by_workspace
+                .get(&id)
+                .map(|list| {
+                    list.iter()
+                        .map(|a| {
+                            let status = r.status.get(&a.id);
+                            (
+                                a.id,
+                                SharedString::from(a.name.clone()),
+                                status.is_some_and(|s| s.running),
+                                app_status_dot(status).into_any_element(),
+                            )
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let running_here = {
+            let r = stores.runner.read(cx);
+            apps.iter().filter(|a| r.is_running(a.0)).count()
         };
         let is_active = route.workspace_id == Some(id) && route.app_id.is_none();
         let color = ws.color.clone();
@@ -318,10 +343,7 @@ impl Sidebar {
                         .child("Add app"),
                 );
             }
-            for app in &apps {
-                let app_id = app.id;
-                let status = statuses.get(&app_id);
-                let running = status.is_some_and(|s| s.running);
+            for (app_id, app_name, running, dot) in apps {
                 let selected = route.app_id == Some(app_id);
                 let s = stores.clone();
                 sub = sub.child(
@@ -349,13 +371,13 @@ impl Sidebar {
                                     move |d| d.bg(row_active).text_color(fg)
                                 })
                                 .on_click(move |_, _, cx| s.go_app(id, app_id, AppTab::Env, cx))
-                                .child(app_status_dot(status))
+                                .child(dot)
                                 .child(
                                     div()
                                         .min_w_0()
                                         .truncate()
                                         .when(running, |d| d.font_medium())
-                                        .child(SharedString::from(app.name.clone())),
+                                        .child(app_name),
                                 ),
                         )
                         .child(

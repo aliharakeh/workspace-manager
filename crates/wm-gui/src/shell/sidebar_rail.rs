@@ -29,9 +29,13 @@ pub fn render(stores: Stores, cx: &mut App) -> impl IntoElement {
         let id = ws.id;
         let active = route.workspace_id == Some(id);
         let running = {
-            let apps = stores.apps.read(cx).apps(id);
             let runner = stores.runner.read(cx);
-            apps.iter().any(|a| runner.is_running(a.id))
+            stores
+                .apps
+                .read(cx)
+                .by_workspace
+                .get(&id)
+                .is_some_and(|apps| apps.iter().any(|a| runner.is_running(a.id)))
         };
         let s = stores.clone();
         let tint = ws

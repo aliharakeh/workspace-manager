@@ -1056,13 +1056,19 @@ pub async fn pick_logo(cx: &mut AsyncApp) -> Result<Option<String>> {
     let Some(path) = pick_paths(cx, false, true, "Choose a logo image").await? else {
         return Ok(None);
     };
-    let meta = std::fs::metadata(&path).map_err(|e| ApiError::new(Kind::Failed, e.to_string()))?;
+    // Reading (up to 32 MB) and the Lanczos resize run off the UI thread.
+    cx.background_executor()
+        .spawn(async move { read_logo(&path).map(Some) })
+        .await
+}
+
+fn read_logo(path: &std::path::Path) -> Result<String> {
+    let meta = std::fs::metadata(path).map_err(|e| ApiError::new(Kind::Failed, e.to_string()))?;
     if meta.len() > MAX_LOGO_BYTES {
         return Err(ApiError::new(Kind::Invalid, "That image is too large"));
     }
-    let bytes = std::fs::read(&path).map_err(|e| ApiError::new(Kind::Failed, e.to_string()))?;
-    let data = crate::logo::logo_data_url(&bytes).map_err(|m| ApiError::new(Kind::Invalid, m))?;
-    Ok(Some(data))
+    let bytes = std::fs::read(path).map_err(|e| ApiError::new(Kind::Failed, e.to_string()))?;
+    crate::logo::logo_data_url(&bytes).map_err(|m| ApiError::new(Kind::Invalid, m))
 }
 
 /// `WorkspaceExportToFile`: exports the bundle, asks where to save it and

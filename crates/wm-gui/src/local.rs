@@ -9,6 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock, mpsc};
 
 use serde::{Deserialize, Serialize};
 
@@ -64,11 +65,29 @@ pub fn config_dir() -> PathBuf {
     }
 }
 
+/// A message to the writer thread.
+enum Save {
+    Write(Vec<u8>),
+    /// Answered once every earlier write is on disk.
+    Flush(mpsc::Sender<()>),
+}
+
 /// The state and the file it is saved to.
 #[derive(Debug, Clone)]
 pub struct LocalStore {
     path: PathBuf,
     pub state: LocalState,
+    /// The writer thread of this file, started on the first save.
+    writer: Arc<OnceLock<mpsc::Sender<Save>>>,
+}
+
+impl std::fmt::Debug for Save {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Save::Write(_) => "Write",
+            Save::Flush(_) => "Flush",
+        })
+    }
 }
 
 impl LocalStore {
@@ -84,24 +103,55 @@ impl LocalStore {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
-        Self { path, state }
+        Self {
+            path,
+            state,
+            writer: Arc::default(),
+        }
     }
 
-    /// Writes the state (atomically, through a temporary file).
+    /// Writes the state (atomically, through a temporary file) on a
+    /// background thread, so a sidebar click never waits on the disk. The
+    /// state is serialized here; one thread per file writes in order and
+    /// skips to the newest pending state, so the last save always wins.
     pub fn save(&self) {
-        if let Err(e) = self.try_save() {
-            tracing::warn!("saving {}: {e}", self.path.display());
+        let data = match serde_json::to_vec_pretty(&self.state) {
+            Ok(d) => d,
+            Err(e) => {
+                tracing::warn!("saving {}: {e}", self.path.display());
+                return;
+            }
+        };
+        let sent = self.sender().send(Save::Write(data));
+        if let Err(mpsc::SendError(Save::Write(data))) = sent {
+            // No writer thread (it could not start): write here.
+            write_file(&self.path, &data);
         }
     }
 
-    fn try_save(&self) -> std::io::Result<()> {
-        if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir)?;
+    /// Waits until every earlier save is on disk (quit, tests).
+    pub fn flush(&self) {
+        let Some(tx) = self.writer.get() else {
+            return;
+        };
+        let (ack, done) = mpsc::channel();
+        if tx.send(Save::Flush(ack)).is_ok() {
+            let _ = done.recv();
         }
-        let tmp = self.path.with_extension("json.tmp");
-        let data = serde_json::to_vec_pretty(&self.state)?;
-        std::fs::write(&tmp, data)?;
-        std::fs::rename(&tmp, &self.path)
+    }
+
+    fn sender(&self) -> &mpsc::Sender<Save> {
+        self.writer.get_or_init(|| {
+            let (tx, rx) = mpsc::channel::<Save>();
+            let path = self.path.clone();
+            let spawned = std::thread::Builder::new()
+                .name("wm-gui-state".into())
+                .spawn(move || writer_loop(&path, rx));
+            if let Err(e) = spawned {
+                tracing::warn!("starting the state writer: {e}");
+            }
+            tx
+        })
     }
 
     pub fn is_collapsed(&self, workspace_id: i64) -> bool {
@@ -153,9 +203,59 @@ impl LocalStore {
     }
 }
 
+/// Writes each state in order; when several are queued only the newest is
+/// written. A flush is answered after the writes queued before it.
+fn writer_loop(path: &Path, rx: mpsc::Receiver<Save>) {
+    while let Ok(msg) = rx.recv() {
+        let mut latest = None;
+        let mut acks = Vec::new();
+        let mut next = Some(msg);
+        while let Some(m) = next {
+            match m {
+                Save::Write(d) => latest = Some(d),
+                Save::Flush(a) => acks.push(a),
+            }
+            next = rx.try_recv().ok();
+        }
+        if let Some(data) = latest {
+            write_file(path, &data);
+        }
+        for a in acks {
+            let _ = a.send(());
+        }
+    }
+}
+
+fn write_file(path: &Path, data: &[u8]) {
+    let result = (|| {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, data)?;
+        std::fs::rename(&tmp, path)
+    })();
+    if let Err(e) = result {
+        tracing::warn!("saving {}: {e}", path.display());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_last_save_wins() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = LocalStore::load(dir.path());
+        for i in 0..50 {
+            s.set_collapsed(i, true);
+        }
+        s.set_sidebar_collapsed(true);
+        s.flush();
+        let again = LocalStore::load(dir.path());
+        assert_eq!(again.state, s.state);
+    }
 
     #[test]
     fn missing_file_is_the_default_state() {
@@ -175,6 +275,7 @@ mod tests {
         s.set_theme(ThemePref::Dark);
         s.set_run_config(5, "prod");
         s.set_sidebar_collapsed(true);
+        s.flush();
         let again = LocalStore::load(dir.path());
         assert!(!again.is_collapsed(3));
         assert!(again.is_collapsed(8));

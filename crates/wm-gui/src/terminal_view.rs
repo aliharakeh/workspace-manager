@@ -389,9 +389,29 @@ impl TerminalView {
 
 struct Segment {
     col: usize,
+    /// Grid column right after the last cell pushed (cells, not chars:
+    /// zero-width combining chars do not advance it).
+    next_col: usize,
     text: String,
     runs: Vec<TextRun>,
     row: usize,
+}
+
+impl Segment {
+    fn new(row: usize, col: usize) -> Self {
+        Segment {
+            col,
+            next_col: col,
+            text: String::new(),
+            runs: Vec::new(),
+            row,
+        }
+    }
+
+    /// Whether a cell at (`row`, `col`) continues this segment.
+    fn continues_at(&self, row: usize, col: usize) -> bool {
+        self.row == row && self.next_col == col
+    }
 }
 
 struct Layout {
@@ -504,6 +524,17 @@ fn build_layout(
     // Cached to merge adjacent background cells.
     let mut last_bg: Option<(usize, usize, Hsla)> = None; // (row, end col, color)
     let mut last_sel: Option<(usize, usize)> = None;
+    // Font variants built once per frame, indexed by bold | italic << 1.
+    let fonts: [Font; 4] = std::array::from_fn(|i| {
+        let mut f = font.clone();
+        if i & 1 != 0 {
+            f.weight = FontWeight::BOLD;
+        }
+        if i & 2 != 0 {
+            f.style = FontStyle::Italic;
+        }
+        f
+    });
 
     let cols = state.size.cols;
     let rows = state.size.rows;
@@ -604,10 +635,7 @@ fn build_layout(
             continue;
         }
         // Break the segment on a row change, a gap, or around wide chars.
-        let expected_col = cur
-            .as_ref()
-            .map(|s| (s.row, s.col + s.text.chars().count()));
-        let contiguous = matches!(expected_col, Some((r, c)) if r == row && c == col);
+        let contiguous = cur.as_ref().is_some_and(|s| s.continues_at(row, col));
         if !contiguous || width == 2 {
             if let Some(s) = cur.take() {
                 segments.push(s);
@@ -615,12 +643,7 @@ fn build_layout(
             if blank && !underline {
                 continue;
             }
-            cur = Some(Segment {
-                col,
-                text: String::new(),
-                runs: Vec::new(),
-                row,
-            });
+            cur = Some(Segment::new(row, col));
         }
         let ch = if cell.c == '\0' { ' ' } else { cell.c };
         let seg = cur.as_mut().unwrap();
@@ -629,35 +652,32 @@ fn build_layout(
         if let Some(extra) = cell.zerowidth() {
             seg.text.extend(extra.iter());
         }
+        seg.next_col = col + width;
         let added = seg.text.len() - start_len;
-        let mut f = font.clone();
-        if cell.flags.contains(Flags::BOLD) {
-            f.weight = FontWeight::BOLD;
-        }
-        if cell.flags.contains(Flags::ITALIC) {
-            f.style = FontStyle::Italic;
-        }
-        let run = TextRun {
-            len: added,
-            font: f,
-            color: fg,
-            background_color: None,
-            underline: underline.then(|| UnderlineStyle {
-                thickness: px(1.),
-                color: Some(fg),
-                wavy: cell.flags.contains(Flags::UNDERCURL),
-            }),
-            strikethrough: None,
-        };
+        let bold = cell.flags.contains(Flags::BOLD);
+        let italic = cell.flags.contains(Flags::ITALIC);
+        let underline_style = underline.then(|| UnderlineStyle {
+            thickness: px(1.),
+            color: Some(fg),
+            wavy: cell.flags.contains(Flags::UNDERCURL),
+        });
+        let font_variant = &fonts[bold as usize | ((italic as usize) << 1)];
         match seg.runs.last_mut() {
             Some(last)
-                if last.font == run.font
-                    && last.color == run.color
-                    && last.underline == run.underline =>
+                if last.color == fg
+                    && last.underline == underline_style
+                    && last.font == *font_variant =>
             {
                 last.len += added;
             }
-            _ => seg.runs.push(run),
+            _ => seg.runs.push(TextRun {
+                len: added,
+                font: font_variant.clone(),
+                color: fg,
+                background_color: None,
+                underline: underline_style,
+                strikethrough: None,
+            }),
         }
         if width == 2 {
             segments.push(cur.take().unwrap());
@@ -743,6 +763,19 @@ fn build_layout(
 mod tests {
     use super::*;
     use gpui::{AppContext as _, TestAppContext};
+
+    #[test]
+    fn segment_continuity_counts_cells_not_chars() {
+        let mut s = Segment::new(3, 5);
+        assert!(s.continues_at(3, 5));
+        // A cell carrying a combining mark advances one column only.
+        s.text.push('e');
+        s.text.push('\u{301}');
+        s.next_col = 6;
+        assert!(s.continues_at(3, 6));
+        assert!(!s.continues_at(3, 7));
+        assert!(!s.continues_at(4, 6));
+    }
 
     #[gpui::test]
     fn view_joins_catch_up_and_live_chunks(cx: &mut TestAppContext) {

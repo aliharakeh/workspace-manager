@@ -465,8 +465,22 @@ impl Render for Shell {
         let theme = cx.theme().clone();
         let header = self.header(cx);
         let content = self.content(cx);
-        let sidebar = self.sidebar.clone();
         let _ = window;
+        // Cached: a frame driven by another view (a terminal chunk, a hover in
+        // the page) reuses the sidebar's last paint. The sidebar re-renders
+        // when it is notified (it observes its stores and the theme) or on a
+        // window refresh. The outer style gives the cache its size.
+        let sidebar_w = if self.stores.local.read(cx).state.sidebar_collapsed {
+            sidebar_rail::WIDTH
+        } else {
+            sidebar::WIDTH
+        };
+        let sidebar = gpui::AnyView::from(self.sidebar.clone()).cached(
+            gpui::StyleRefinement::default()
+                .w(px(sidebar_w))
+                .h_full()
+                .flex_shrink_0(),
+        );
 
         h_flex()
             .id("shell")
@@ -515,4 +529,12 @@ pub fn register_global_actions(cx: &mut gpui::App) {
     bind::<ToggleTheme>(cx, || ShellRequest::ToggleTheme);
     bind::<OpenSettings>(cx, || ShellRequest::Settings(None));
     cx.on_action(|_: &crate::shortcuts::Quit, cx| cx.quit());
+    // The per-device state is saved on a background thread: finish it first.
+    cx.on_app_quit(|cx| {
+        if let Some(stores) = cx.try_global::<Stores>() {
+            stores.local.read(cx).flush();
+        }
+        async {}
+    })
+    .detach();
 }

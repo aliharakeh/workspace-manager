@@ -60,25 +60,38 @@ impl RenderOnce for RunControls {
         let runner = stores.runner.read(cx);
         let running = runner.is_running(app_id);
         let busy = runner.busy.contains(&app_id);
-        let entry = runner.run_configs.get(&app_id).cloned().unwrap_or_default();
-        let selected = runner.selected_run_config(app_id, cx);
+        // Borrowed, not cloned: this renders once per sidebar row and card.
+        let entry = runner.run_configs.get(&app_id);
+        let configs: &[wm_api::types::RunConfig] = entry.map_or(&[], |e| &e.configs);
+        let loading = !entry.is_some_and(|e| e.loaded);
+        let error = entry.and_then(|e| e.error.as_ref());
+        // Same choice as `RunnerStore::selected_run_config`, without cloning
+        // the configuration and its commands.
+        let selected = entry.and_then(|_| {
+            crate::state::choose_run_config(configs, stores.local.read(cx).run_config(app_id))
+        });
+        let selected_name: Option<SharedString> = selected.map(|s| s.name.clone().into());
+        let selected_empty = selected.is_some_and(|s| s.commands.is_empty());
         let compact = self.variant == RunVariant::Compact;
-        let loading = !entry.loaded;
         let icon_only = compact || running || selected.is_none();
         let label = if running {
             "Stop".to_string()
-        } else if let Some(s) = &selected {
+        } else if let Some(s) = selected {
             format!("Run {}", s.name)
         } else {
             "Add a run configuration first".to_string()
         };
-        let title = entry.error.clone().unwrap_or_else(|| label.clone());
+        let title = error.cloned().unwrap_or(label);
         let disabled = busy
-            || (!running
-                && (loading
-                    || selected.is_none()
-                    || entry.error.is_some()
-                    || selected.as_ref().is_some_and(|s| s.commands.is_empty())));
+            || (!running && (loading || selected.is_none() || error.is_some() || selected_empty));
+        // The dropdown only needs keys and names, not the commands.
+        let choices: Option<Vec<(String, String)>> = (!running && !configs.is_empty()).then(|| {
+            configs
+                .iter()
+                .map(|c| (c.kind.clone(), c.name.clone()))
+                .collect()
+        });
+        let chosen = selected.map(|s| s.kind.clone());
 
         let go_logs = self.go_logs;
         let on_run = {
@@ -109,14 +122,7 @@ impl RenderOnce for RunControls {
             } else {
                 IconName::Play
             })
-            .when(!icon_only, |b| {
-                b.label(
-                    selected
-                        .as_ref()
-                        .map(|s| s.name.clone())
-                        .unwrap_or_default(),
-                )
-            })
+            .when(!icon_only, |b| b.label(selected_name.unwrap_or_default()))
             .when(compact, |b| b.ghost().xsmall())
             .when(!compact, |b| b.small())
             .when(!compact && running, |b| b.danger())
@@ -130,9 +136,7 @@ impl RenderOnce for RunControls {
                 RunAction::Start
             }));
 
-        let choose = (!running && !entry.configs.is_empty()).then(|| {
-            let configs = entry.configs.clone();
-            let chosen = selected.as_ref().map(|s| s.kind.clone());
+        let choose = choices.map(|configs| {
             let stores = stores.clone();
             Button::new(SharedString::from(format!("{}-1", self.id)))
                 .icon(IconName::ChevronDown)
@@ -143,14 +147,14 @@ impl RenderOnce for RunControls {
                 .tooltip("Choose run configuration")
                 .dropdown_menu(move |menu, _, _| {
                     let mut menu = menu;
-                    for c in &configs {
+                    for (kind, name) in &configs {
                         let stores = stores.clone();
-                        let kind = c.kind.clone();
-                        let label = if chosen.as_deref() == Some(c.kind.as_str()) {
-                            format!("{} ✓", c.name)
+                        let label = if chosen.as_deref() == Some(kind.as_str()) {
+                            format!("{name} ✓")
                         } else {
-                            c.name.clone()
+                            name.clone()
                         };
+                        let kind = kind.clone();
                         menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
                             stores
                                 .runner
