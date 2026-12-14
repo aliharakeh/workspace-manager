@@ -5,12 +5,13 @@
 use crate::db_call;
 use crate::runner::Runner;
 use crate::signal::{Signal, now_millis};
+#[cfg(test)]
 use crate::terminal::LineTap;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use wm_api::types::{Diagnostic, DiagnosticsQuery, DiagnosticsResult};
 use wm_api::{Error, Result};
 use wm_db::Db;
@@ -19,6 +20,8 @@ use wm_db::queries::BeginRunnerDiagnosticsParams;
 pub(crate) const MAX_DIAGNOSTICS: usize = 512;
 pub(crate) const MAX_DIAGNOSTIC_CONTEXT: usize = 8192;
 const MAX_DIAGNOSTIC_MESSAGE: usize = 1024;
+/// How often a snapshot whose groups only changed counts or context is saved.
+const PERSIST_SLOW: Duration = Duration::from_secs(5);
 const DIAGNOSTIC_DETECTION: &str = "Pattern-based detection; no detected errors does not establish application health. Problems remain historical until a new run; resolution is not inferred.";
 
 fn null_items<'de, D: serde::Deserializer<'de>>(
@@ -45,7 +48,9 @@ pub(crate) struct DiagnosticSnapshot {
 
 #[derive(Default)]
 struct DiagnosticTap {
-    lines: LineTap,
+    /// The line splitter of `feed` (tests); the runner splits lines itself.
+    #[cfg(test)]
+    lines: Option<LineTap>,
     before: Vec<String>,
     active: i64,
     trace: String,
@@ -58,6 +63,9 @@ struct Inner {
     taps: HashMap<i64, DiagnosticTap>,
     keys: HashMap<String, usize>,
     dirty: bool,
+    /// A new group appeared since the last save: save on the next tick
+    /// rather than waiting for the slower cadence of count-only changes.
+    urgent: bool,
     persistence_error: String,
 }
 
@@ -123,7 +131,10 @@ pub(crate) fn parse_diagnostic(line: &str) -> (Diagnostic, bool) {
         ..Default::default()
     };
     // Prefer explicit levels in JSON logs to guessing from the message text.
-    if let Ok(log) = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(line) {
+    // Only an object can parse, so other lines skip the parser.
+    if line.trim_start().starts_with('{')
+        && let Ok(log) = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(line)
+    {
         let mut level = log.get("level").and_then(|v| v.as_str()).unwrap_or("");
         if level.is_empty() {
             level = log.get("severity").and_then(|v| v.as_str()).unwrap_or("");
@@ -181,8 +192,8 @@ impl Inner {
         self.dirty = true;
     }
 
-    fn add(&mut self, command_id: i64, mut d: Diagnostic, context: &str) -> i64 {
-        let (message, truncated) = bounded_text(&d.message, MAX_DIAGNOSTIC_MESSAGE);
+    /// Records a problem; `context` is only built for a new group.
+    fn add(&mut self, command_id: i64, mut d: Diagnostic, context: impl FnOnce() -> String) -> i64 {
         let key = format!("{command_id}\0{}\0{}\0{}", d.severity, d.source, d.message);
         self.data.occurrences += 1;
         self.changed();
@@ -198,10 +209,13 @@ impl Inner {
             self.data.dropped += 1;
             return 0;
         }
+        // A new group is worth saving soon; repeats only bump counts.
+        self.urgent = true;
+        let (message, truncated) = bounded_text(&d.message, MAX_DIAGNOSTIC_MESSAGE);
         d.id = self.data.items.len() as i64 + 1;
         d.command_id = command_id;
         d.message = message;
-        let (ctx, cut) = bounded_text(context, MAX_DIAGNOSTIC_CONTEXT);
+        let (ctx, cut) = bounded_text(&context(), MAX_DIAGNOSTIC_CONTEXT);
         d.context = ctx;
         d.context_truncated = cut || truncated;
         let now = now_millis();
@@ -244,7 +258,7 @@ impl Inner {
                 // are not merged.
                 d.severity = "error".into();
                 d.source = "runtime".into();
-                let id = self.add(command_id, d, &tap.trace.clone());
+                let id = self.add(command_id, d, || tap.trace.clone());
                 if id > 0 {
                     let item = &mut self.data.items[id as usize - 1];
                     item.context_truncated = item.context_truncated || tap.trace_truncated;
@@ -272,9 +286,16 @@ impl Inner {
             item.context_truncated = item.context_truncated || cut || truncated;
             item.revision = revision;
         } else if detected {
-            let mut joined = tap.before.clone();
-            joined.push(line.clone());
-            tap.active = self.add(command_id, d, &joined.join("\n"));
+            let before = &tap.before;
+            let line = &line;
+            tap.active = self.add(command_id, d, || {
+                let mut joined = before.join("\n");
+                if !joined.is_empty() {
+                    joined.push('\n');
+                }
+                joined.push_str(line);
+                joined
+            });
         } else {
             tap.active = 0;
         }
@@ -296,7 +317,7 @@ impl Inner {
                 source: "runtime".into(),
                 ..Default::default()
             },
-            &tap.trace.clone(),
+            || tap.trace.clone(),
         );
         if id > 0 {
             self.data.items[id as usize - 1].context_truncated = true;
@@ -347,10 +368,22 @@ impl RunDiagnostics {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Saves the snapshot every second until `cancel` fires.
+    /// Saves the snapshot until `cancel` fires: within a second of a new
+    /// group, every `PERSIST_SLOW` for count/context-only changes. The run's
+    /// end saves the rest (`persist` from the runner). A running session's
+    /// queries read memory, so the cadence only bounds what a daemon crash
+    /// loses.
     pub fn persist_loop(&self, cancel: &Signal) {
+        let mut last = Instant::now();
         while !cancel.wait_timeout(Duration::from_secs(1)) {
-            self.persist();
+            let due = {
+                let g = self.lock();
+                g.dirty && (g.urgent || last.elapsed() >= PERSIST_SLOW)
+            };
+            if due {
+                self.persist();
+                last = Instant::now();
+            }
         }
     }
 
@@ -358,13 +391,17 @@ impl RunDiagnostics {
     /// queries until a later save succeeds.
     pub fn persist(&self) {
         let _serial = self.persist_mu.lock().unwrap_or_else(|e| e.into_inner());
-        let (revision, raw) = {
-            let g = self.lock();
+        // Copy under the lock (the output readers need it), serialize after.
+        let (revision, data) = {
+            let mut g = self.lock();
             if !g.dirty {
                 return;
             }
-            (g.data.revision, serde_json::to_string(&g.data))
+            g.urgent = false;
+            (g.data.revision, g.data.clone())
         };
+        let raw = serde_json::to_string(&data);
+        drop(data);
         let saved = match raw {
             Ok(raw) => db_call(&self.db, |q| {
                 q.save_runner_diagnostics(&raw, self.app_id, &self.session_id)
@@ -373,7 +410,11 @@ impl RunDiagnostics {
         };
         let mut g = self.lock();
         match saved {
-            Err(e) => g.persistence_error = e.message,
+            Err(e) => {
+                g.persistence_error = e.message;
+                // Retry on the next tick, as before.
+                g.urgent = true;
+            }
             Ok(()) => {
                 g.persistence_error.clear();
                 if g.data.revision == revision {
@@ -385,24 +426,44 @@ impl RunDiagnostics {
 
     /// Scans a chunk of a command's output. `flush` also processes the
     /// unfinished last line and any open traceback (the command ended).
+    #[cfg(test)]
     pub fn feed(&self, command_id: i64, chunk: &[u8], flush: bool) {
-        let mut g = self.lock();
-        let mut tap = g.taps.remove(&command_id).unwrap_or_else(|| DiagnosticTap {
-            lines: LineTap::keeping_start(),
-            ..Default::default()
-        });
-        for line in tap.lines.feed(chunk) {
-            g.line(command_id, &mut tap, &line);
+        let mut lines = {
+            let mut g = self.lock();
+            let tap = g.taps.entry(command_id).or_default();
+            tap.lines.take().unwrap_or_else(LineTap::keeping_start)
+        };
+        let mut done = lines.feed(chunk);
+        if flush {
+            done.extend(lines.flush());
         }
-        if tap.lines.truncated {
+        let truncated = std::mem::take(&mut lines.truncated);
+        self.lock()
+            .taps
+            .get_mut(&command_id)
+            .expect("tap exists")
+            .lines = Some(lines);
+        self.feed_lines(command_id, &done, truncated, flush);
+    }
+
+    /// Scans lines of a command's output already split by the runner's
+    /// `LineTap` (shared with ready-URL detection). `input_truncated`: the
+    /// tap cut an oversized line. `end`: the command ended (closes an open
+    /// traceback).
+    pub fn feed_lines(&self, command_id: i64, lines: &[String], input_truncated: bool, end: bool) {
+        if lines.is_empty() && !input_truncated && !end {
+            return;
+        }
+        let mut g = self.lock();
+        let mut tap = g.taps.remove(&command_id).unwrap_or_default();
+        for line in lines {
+            g.line(command_id, &mut tap, line);
+        }
+        if input_truncated {
             g.data.input_truncated = true;
             g.changed();
-            tap.lines.truncated = false;
         }
-        if flush {
-            for line in tap.lines.flush() {
-                g.line(command_id, &mut tap, &line);
-            }
+        if end {
             g.flush_trace(command_id, &mut tap);
         }
         g.taps.insert(command_id, tap);
@@ -419,7 +480,7 @@ impl RunDiagnostics {
                 message: message.to_string(),
                 ..Default::default()
             },
-            message,
+            || message.to_string(),
         );
     }
 

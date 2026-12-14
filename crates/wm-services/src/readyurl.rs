@@ -6,7 +6,7 @@
 //! crate defaults to Unicode, so [`compile_js_regexp`] rewrites those escapes
 //! to their ASCII forms first.
 
-use regex::Regex;
+use regex::{Regex, RegexSet};
 use std::sync::Mutex;
 use wm_db::Db;
 
@@ -23,7 +23,39 @@ struct CompiledPattern {
     pattern: Regex,
 }
 
-static READY_CACHE: Mutex<Option<std::sync::Arc<Vec<CompiledPattern>>>> = Mutex::new(None);
+/// The compiled patterns plus a set that finds, in one pass, which of them
+/// can match a line (`None` when the set could not be built: every pattern
+/// is then tried).
+#[derive(Default)]
+struct Patterns {
+    list: Vec<CompiledPattern>,
+    set: Option<RegexSet>,
+}
+
+impl Patterns {
+    fn new(list: Vec<CompiledPattern>) -> Patterns {
+        let set = RegexSet::new(list.iter().map(|p| p.pattern.as_str())).ok();
+        Patterns { list, set }
+    }
+
+    /// The patterns worth running `captures` on, in their stored order.
+    fn candidates<'a>(&'a self, text: &str) -> Box<dyn Iterator<Item = &'a CompiledPattern> + 'a> {
+        match &self.set {
+            Some(set) => {
+                let hits = set.matches(text);
+                if !hits.matched_any() {
+                    return Box::new(std::iter::empty());
+                }
+                // `SetMatches::iter` yields indexes in ascending order.
+                let indexes: Vec<usize> = hits.iter().collect();
+                Box::new(indexes.into_iter().map(|i| &self.list[i]))
+            }
+            None => Box::new(self.list.iter()),
+        }
+    }
+}
+
+static READY_CACHE: Mutex<Option<std::sync::Arc<Patterns>>> = Mutex::new(None);
 
 /// Drops the compiled patterns; the next match reloads them from the database.
 pub fn invalidate_ready_url_patterns_cache() {
@@ -147,18 +179,18 @@ fn load_patterns(db: &Db) -> Option<Vec<CompiledPattern>> {
     (!compiled.is_empty()).then_some(compiled)
 }
 
-fn get_patterns(db: &Db) -> std::sync::Arc<Vec<CompiledPattern>> {
+fn get_patterns(db: &Db) -> std::sync::Arc<Patterns> {
     let mut cache = READY_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(c) = &*cache {
         return c.clone();
     }
     match load_patterns(db) {
         Some(p) => {
-            let p = std::sync::Arc::new(p);
+            let p = std::sync::Arc::new(Patterns::new(p));
             *cache = Some(p.clone());
             p
         }
-        None => std::sync::Arc::new(Vec::new()),
+        None => std::sync::Arc::new(Patterns::default()),
     }
 }
 
@@ -179,7 +211,12 @@ pub fn match_ready_url(db: &Db, line: &str) -> Option<ReadyUrlMatch> {
     if text.is_empty() {
         return None;
     }
-    for p in get_patterns(db).iter() {
+    first_match(&get_patterns(db), text)
+}
+
+/// The first pattern (in stored order) whose captures give a usable URL.
+fn first_match(patterns: &Patterns, text: &str) -> Option<ReadyUrlMatch> {
+    for p in patterns.candidates(text) {
         let Some(m) = p.pattern.captures(text) else {
             continue;
         };
@@ -254,6 +291,41 @@ mod tests {
             validate_ready_url_pattern(p.pattern, p.flags)
                 .unwrap_or_else(|e| panic!("{}: {e}", p.key));
         }
+    }
+
+    #[test]
+    fn set_prefilter_keeps_first_match_order() {
+        let pat = |id: &str, src: &str| CompiledPattern {
+            id: id.into(),
+            label: id.into(),
+            pattern: compile_js_regexp(src, "i").unwrap(),
+        };
+        let patterns = Patterns::new(vec![
+            pat("none", r"never-(?<url>https?://\S+)"),
+            // Matches but its url is not http: skipped, like before.
+            pat("ftp", r"at (?<url>\S+)"),
+            pat("port", r"port (?<port>\d+)"),
+            pat("url", r"(?<url>https?://\S+)"),
+        ]);
+        assert!(patterns.set.is_some());
+        let m = first_match(&patterns, "at ftp://x on port 81 http://h:9/").unwrap();
+        assert_eq!(
+            (m.pattern_id.as_str(), m.url.as_str()),
+            ("port", "http://localhost:81")
+        );
+        let m = first_match(&patterns, "go http://h:9/").unwrap();
+        assert_eq!(m.pattern_id, "url");
+        assert!(first_match(&patterns, "nothing here").is_none());
+        let unfiltered = Patterns {
+            set: None,
+            ..Patterns::new(vec![pat("url", r"(?<url>https?://\S+)")])
+        };
+        assert_eq!(
+            first_match(&unfiltered, "go http://h:9/")
+                .unwrap()
+                .pattern_id,
+            "url"
+        );
     }
 
     #[test]

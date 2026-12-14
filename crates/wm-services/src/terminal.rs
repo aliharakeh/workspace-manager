@@ -85,29 +85,48 @@ impl LineTap {
         }
     }
 
-    fn bound_pending(&mut self) {
-        if self.pending.len() > MAX_TERM_LINE {
-            if self.keep_start {
-                self.pending.truncate(MAX_TERM_LINE);
-            } else {
-                let cut = self.pending.len() - MAX_TERM_LINE;
-                self.pending.drain(..cut);
-            }
-            self.truncated = true;
+    /// Adds the unfinished end of a line to `pending`, bounded: the start is
+    /// kept by not copying what does not fit, the tail by dropping the front
+    /// (at most once per chunk).
+    fn push_partial(&mut self, part: &[u8]) {
+        let room = MAX_TERM_LINE.saturating_sub(self.pending.len());
+        if part.len() <= room {
+            self.pending.extend_from_slice(part);
+            return;
+        }
+        self.truncated = true;
+        if self.keep_start {
+            self.pending.extend_from_slice(&part[..room]);
+        } else if part.len() >= MAX_TERM_LINE {
+            self.pending.clear();
+            self.pending
+                .extend_from_slice(&part[part.len() - MAX_TERM_LINE..]);
+        } else {
+            self.pending.drain(..part.len() - room);
+            self.pending.extend_from_slice(part);
         }
     }
 
-    /// Adds a chunk and returns the lines it completed.
+    /// Adds a chunk and returns the lines it completed. Only the new bytes
+    /// are searched for a line end.
     pub fn feed(&mut self, chunk: &[u8]) -> Vec<String> {
-        self.pending.extend_from_slice(chunk);
-        let Some(cut) = self.pending.iter().rposition(|&b| b == b'\r' || b == b'\n') else {
-            self.bound_pending();
+        let Some(cut) = chunk.iter().rposition(|&b| b == b'\r' || b == b'\n') else {
+            self.push_partial(chunk);
             return Vec::new();
         };
-        let rest = self.pending.split_off(cut + 1);
-        let complete = std::mem::replace(&mut self.pending, rest);
-        self.bound_pending();
-        plain_lines(&complete)
+        let lines = if self.pending.is_empty() {
+            plain_lines(&chunk[..=cut])
+        } else {
+            let mut complete = std::mem::take(&mut self.pending);
+            complete.extend_from_slice(&chunk[..=cut]);
+            let lines = plain_lines(&complete);
+            // Reuse the allocation for the next unfinished line.
+            complete.clear();
+            self.pending = complete;
+            lines
+        };
+        self.push_partial(&chunk[cut + 1..]);
+        lines
     }
 
     /// Returns the unfinished last line.
@@ -117,8 +136,15 @@ impl LineTap {
 }
 
 fn plain_lines(raw: &[u8]) -> Vec<String> {
+    let has_escape = raw.contains(&0x1b);
     let raw = String::from_utf8_lossy(raw);
-    let text = strip_ansi(&CURSOR_MOVE_RE.replace_all(&raw, "\n"));
+    let stripped;
+    let text: &str = if has_escape {
+        stripped = strip_ansi(&CURSOR_MOVE_RE.replace_all(&raw, "\n"));
+        &stripped
+    } else {
+        &raw
+    };
     text.split(['\n', '\r'])
         .filter(|l| !l.trim().is_empty())
         .map(str::to_string)

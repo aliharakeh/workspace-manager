@@ -28,6 +28,9 @@ use windows::core::{PCWSTR, PWSTR};
 use crate::error::{Error, Result};
 use crate::pty::PtyImpl;
 
+/// Buffer size requested for the ConPTY output pipe.
+const OUTPUT_PIPE_SIZE: u32 = 1 << 20;
+
 struct WinPty {
     hpc: Mutex<Option<HPCON>>,
     process: HANDLE,
@@ -78,7 +81,9 @@ pub(crate) fn start(
         let (mut out_read, mut out_write) = (HANDLE::default(), HANDLE::default());
         CreatePipe(&mut in_read, &mut in_write, None, 0)
             .map_err(|e| Error::Msg(format!("CreatePipe: {e}")))?;
-        if let Err(e) = CreatePipe(&mut out_read, &mut out_write, None, 0) {
+        // A large output buffer lets a chatty process keep writing while the
+        // reader hands the previous batch on.
+        if let Err(e) = CreatePipe(&mut out_read, &mut out_write, None, OUTPUT_PIPE_SIZE) {
             let _ = CloseHandle(in_read);
             let _ = CloseHandle(in_write);
             return Err(Error::Msg(format!("CreatePipe: {e}")));

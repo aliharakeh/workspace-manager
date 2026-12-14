@@ -93,8 +93,10 @@ pub(crate) struct Session {
     pub restore: Mutex<bool>,
     /// The recent terminal output of each command, for a UI that opens after
     /// the command started.
-    pub outputs: Mutex<HashMap<i64, TermBuffer>>,
+    pub outputs: Mutex<HashMap<i64, Arc<Mutex<TermBuffer>>>>,
     pub diagnostics: Option<Arc<RunDiagnostics>>,
+    /// See [`Session::gate`].
+    pub gate: Mutex<()>,
 }
 
 impl Session {
@@ -102,8 +104,21 @@ impl Session {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn outputs(&self) -> MutexGuard<'_, HashMap<i64, TermBuffer>> {
-        self.outputs.lock().unwrap_or_else(|e| e.into_inner())
+    /// The output buffer of a command (created on first use). Its own lock
+    /// also orders the command's events.
+    fn output(&self, command_id: i64) -> Arc<Mutex<TermBuffer>> {
+        self.outputs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(command_id)
+            .or_default()
+            .clone()
+    }
+
+    /// Serializes what must not interleave with a stop of this session:
+    /// template apply, a PTY start and the stop collecting the children.
+    fn gate(&self) -> MutexGuard<'_, ()> {
+        self.gate.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Names what the session executes, for notifications.
@@ -148,6 +163,7 @@ impl Session {
             restore: Mutex::new(false),
             outputs: Mutex::new(HashMap::new()),
             diagnostics: None,
+            gate: Mutex::new(()),
         }
     }
 }
@@ -165,6 +181,8 @@ struct Inner {
     broadcast: Option<Broadcast>,
     notify: Option<NotifyFn>,
     shared: Mutex<Shared>,
+    /// One per app that was started or stopped (see `app_lock`).
+    app_locks: Mutex<HashMap<i64, Arc<Mutex<()>>>>,
 }
 
 /// Runs apps. Cheap to clone (a handle); all clones share the sessions.
@@ -188,6 +206,7 @@ impl Runner {
                     cols: DEFAULT_PTY_COLS,
                     rows: DEFAULT_PTY_ROWS,
                 }),
+                app_locks: Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -203,6 +222,17 @@ impl Runner {
 
     fn shared(&self) -> MutexGuard<'_, Shared> {
         self.inner.shared.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The lock that makes starts and stops of one app take turns.
+    fn app_lock(&self, app_id: i64) -> Arc<Mutex<()>> {
+        self.inner
+            .app_locks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(app_id)
+            .or_default()
+            .clone()
     }
 
     pub(crate) fn session_diagnostics(&self, app_id: i64) -> Option<Arc<RunDiagnostics>> {
@@ -228,7 +258,17 @@ impl Runner {
         if p.is_empty() {
             return;
         }
-        let offset = s.outputs().entry(command_id).or_default().add(p);
+        let buf = s.output(command_id);
+        let mut buf = buf.lock().unwrap_or_else(|e| e.into_inner());
+        self.send_log(s, command_id, &mut buf, p);
+    }
+
+    /// Appends `p` to the command's buffer and sends it. Callers hold the
+    /// buffer's lock until the event is sent, so the events of one command
+    /// leave in offset order (a UI drops a chunk that arrives after a later
+    /// offset).
+    fn send_log(&self, s: &Session, command_id: i64, buf: &mut TermBuffer, p: &[u8]) {
+        let offset = buf.add(p);
         self.emit(
             s,
             RunnerEvent::Log(LogEvent {
@@ -278,15 +318,14 @@ impl Runner {
     /// terminal, on a fresh line.
     fn system_log(&self, s: &Session, command_id: i64, text: &str) {
         let mut line = dim_line(text);
-        if let Some(buf) = s.outputs().get(&command_id)
-            && buf.total > 0
-            && buf.last_byte != b'\n'
-        {
+        let buf = s.output(command_id);
+        let mut buf = buf.lock().unwrap_or_else(|e| e.into_inner());
+        if buf.total > 0 && buf.last_byte != b'\n' {
             let mut prefixed = b"\r\n".to_vec();
             prefixed.extend_from_slice(&line);
             line = prefixed;
         }
-        self.emit_output(s, command_id, &line);
+        self.send_log(s, command_id, &mut buf, &line);
     }
 
     fn maybe_notify(&self, kind: &str, title: &str, body: &str) {
@@ -300,6 +339,29 @@ impl Runner {
             return;
         }
         notify(title, body);
+    }
+
+    /// Passes the plain-text lines of a command's output to diagnostics and,
+    /// for a configuration that detects readiness, to ready-URL detection.
+    /// URL detection keeps running after the first URL: later ones are added
+    /// to the process too.
+    fn scan_lines(
+        &self,
+        s: &Session,
+        command_id: i64,
+        lines: &[String],
+        truncated: bool,
+        end: bool,
+    ) {
+        if let Some(d) = s.diag() {
+            d.feed_lines(command_id, lines, truncated, end);
+        }
+        if !s.detect_ready || lines.is_empty() {
+            return;
+        }
+        for line in lines {
+            self.note_ready_url(s, command_id, line);
+        }
     }
 
     fn note_ready_url(&self, s: &Session, command_id: i64, line: &str) {
@@ -433,11 +495,16 @@ impl Runner {
         self.system_log(s, cmd.id, &format!("$ {}", cmd.command));
 
         let pty = {
-            let g = self.shared();
+            // The gate keeps a stop from collecting the children between the
+            // check and the insert; other apps are not held up.
+            let g = s.gate();
             if s.done.is_fired() {
                 return 1;
             }
-            let (cols, rows) = (g.cols, g.rows);
+            let (cols, rows) = {
+                let sh = self.shared();
+                (sh.cols, sh.rows)
+            };
             match Pty::start(&cmd.command, cwd, Some(env), cols, rows) {
                 Err(e) => {
                     drop(g);
@@ -459,7 +526,9 @@ impl Runner {
 
         // The commands' output is only watched, never answered: the UI shows
         // it read-only, so nothing is ever written to the terminal's input.
-        let tap = Arc::new(Mutex::new(LineTap::default()));
+        // One line splitter feeds both diagnostics and ready-URL detection.
+        // It keeps the start of an oversized line, as diagnostics need.
+        let tap = Arc::new(Mutex::new(LineTap::keeping_start()));
         let result = {
             let runner = self.clone();
             let s = s.clone();
@@ -468,25 +537,22 @@ impl Runner {
             pty.stream(move |p| {
                 s.last_log_at.store(mono_ms(), Ordering::Relaxed);
                 runner.emit_output(&s, id, p);
-                if let Some(d) = s.diag() {
-                    d.feed(id, p, false);
-                }
-                let lines = tap.lock().unwrap_or_else(|e| e.into_inner()).feed(p);
-                for line in lines {
-                    runner.note_ready_url(&s, id, &line);
-                }
+                let (lines, truncated) = {
+                    let mut tap = tap.lock().unwrap_or_else(|e| e.into_inner());
+                    let lines = tap.feed(p);
+                    (lines, std::mem::take(&mut tap.truncated))
+                };
+                runner.scan_lines(&s, id, &lines, truncated, false);
             })
         };
-        let rest = tap.lock().unwrap_or_else(|e| e.into_inner()).flush();
-        for line in rest {
-            self.note_ready_url(s, cmd.id, &line);
-        }
-        if let Some(d) = s.diag() {
-            d.feed(cmd.id, &[], true);
-        }
+        let (rest, truncated) = {
+            let mut tap = tap.lock().unwrap_or_else(|e| e.into_inner());
+            (tap.flush(), std::mem::take(&mut tap.truncated))
+        };
+        self.scan_lines(s, cmd.id, &rest, truncated, true);
 
         {
-            let _g = self.shared();
+            let _g = s.gate();
             s.state().children.remove(&cmd.id);
         }
 
@@ -579,7 +645,9 @@ impl Runner {
         self.system_log(s, first, "Resolving environment");
         let resolved = self.inner.providers.resolve(s.set_id, &s.dir);
         let (env_map, err) = {
-            let g = self.shared();
+            // A stop either comes first (nothing is applied) or waits for
+            // the apply to finish and then restores.
+            let g = s.gate();
             if s.done.is_fired() {
                 return;
             }
@@ -765,17 +833,27 @@ impl Runner {
         let Some(s) = s else {
             return RunnerOutput::default();
         };
-        let outputs = s.outputs();
-        match outputs.get(&command_id) {
-            None => RunnerOutput {
+        let buf = s
+            .outputs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&command_id)
+            .cloned();
+        let Some(buf) = buf else {
+            return RunnerOutput {
                 session_id: s.id.clone(),
                 ..Default::default()
-            },
-            Some(buf) => RunnerOutput {
-                session_id: s.id.clone(),
-                data: B64.encode(buf.snapshot()),
-                end: buf.total,
-            },
+            };
+        };
+        // Copy under the lock, encode after: output keeps flowing meanwhile.
+        let (data, end) = {
+            let b = buf.lock().unwrap_or_else(|e| e.into_inner());
+            (b.snapshot(), b.total)
+        };
+        RunnerOutput {
+            session_id: s.id.clone(),
+            data: B64.encode(data),
+            end,
         }
     }
 
@@ -836,8 +914,12 @@ impl Runner {
         let overrides = overrides.filter(|o| !o.is_empty());
         db_call(self.db(), |q| q.get_app_t(app_id))?;
         let s = {
-            let mut g = self.shared();
-            if let Some(existing) = g.sessions.get(&app_id)
+            // Starts and stops of one app take turns; other apps and the
+            // status/output/resize calls only wait for the brief map lookups.
+            let app_lock = self.app_lock(app_id);
+            let _app = app_lock.lock().unwrap_or_else(|e| e.into_inner());
+            let existing = self.shared().sessions.get(&app_id).cloned();
+            if let Some(existing) = existing
                 && existing.state().running
             {
                 return Err(match existing.kind.as_str() {
@@ -856,7 +938,7 @@ impl Runner {
                 &spec.kind,
             )?;
             let s = Arc::new(spec.into_session(app_id, diagnostics));
-            g.sessions.insert(app_id, s.clone());
+            self.shared().sessions.insert(app_id, s.clone());
             s
         };
         self.emit_status(&s);
@@ -875,11 +957,14 @@ impl Runner {
     /// Stops the app's session: kills its processes (and their children) and
     /// puts the templates back. Blocking until that is done.
     pub fn stop(&self, app_id: i64) -> Result<StatusEvent> {
+        // Held to the end, so a start of the same app waits for the restore.
+        let app_lock = self.app_lock(app_id);
+        let _app = app_lock.lock().unwrap_or_else(|e| e.into_inner());
         let (s, children) = {
-            let g = self.shared();
-            let Some(s) = g.sessions.get(&app_id).cloned() else {
+            let Some(s) = self.shared().sessions.get(&app_id).cloned() else {
                 return Err(Error::not_found("No active session"));
             };
+            let _gate = s.gate();
             s.done.fire();
             let children: Vec<Arc<Pty>> = {
                 let mut st = s.state();
@@ -895,12 +980,16 @@ impl Runner {
                 }
                 std::mem::take(&mut st.children).into_values().collect()
             };
+            drop(_gate);
             (s, children)
         };
         self.emit_status(&s);
-        for c in children {
-            let _ = kill_pid(i64::from(c.pid()));
-        }
+        // Each kill spawns `taskkill` (or walks the tree): run them together.
+        std::thread::scope(|scope| {
+            for c in &children {
+                scope.spawn(move || kill_pid(i64::from(c.pid())));
+            }
+        });
         self.restore_once(&s, "Stopped \u{2014} original files restored");
         self.emit_status(&s);
         Ok(self.status_event(&s, ""))
@@ -1026,6 +1115,7 @@ impl SessionSpec {
             restore: Mutex::new(false),
             outputs: Mutex::new(HashMap::new()),
             diagnostics: Some(diagnostics),
+            gate: Mutex::new(()),
         }
     }
 }
@@ -1282,6 +1372,41 @@ mod tests {
             String::from_utf8_lossy(&rebuilt),
             text,
             "events and snapshot differ"
+        );
+    }
+
+    #[test]
+    fn concurrent_output_is_sent_in_offset_order() {
+        let r = rig();
+        let offsets: Arc<Mutex<Vec<i64>>> = Arc::default();
+        let sink = offsets.clone();
+        let runner = Runner::new(
+            r.db().clone(),
+            Some(Arc::new(move |_, ev| {
+                if let RunnerEvent::Log(l) = ev {
+                    sink.lock().unwrap().push(l.offset);
+                }
+            })),
+            None,
+        );
+        let s = Session::bare(r.app_id, "order", r.set_id, KIND_DEV);
+        std::thread::scope(|sc| {
+            sc.spawn(|| {
+                for _ in 0..500 {
+                    runner.emit_output(&s, 1, b"chunk");
+                }
+            });
+            sc.spawn(|| {
+                for _ in 0..500 {
+                    runner.system_log(&s, 1, "note");
+                }
+            });
+        });
+        let offsets = offsets.lock().unwrap();
+        assert_eq!(offsets.len(), 1000);
+        assert!(
+            offsets.windows(2).all(|w| w[0] < w[1]),
+            "events left out of offset order"
         );
     }
 

@@ -1,7 +1,7 @@
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::error::{Error, Result};
@@ -97,24 +97,41 @@ impl Pty {
     where
         F: FnMut(&[u8]) + Send + 'static,
     {
+        // The reader only moves bytes from the pipe into `pending`; the
+        // consumer hands everything that accumulated to `on_data` in one
+        // call. The pipe keeps draining while `on_data` works, and `pending`
+        // is bounded (the reader waits when it is full).
         let (done_tx, done_rx) = mpsc::channel::<()>();
         let stop = Arc::new(AtomicBool::new(false));
-        let reader = {
+        let queue = Arc::new(Queue::default());
+        {
             let imp = Arc::clone(&self.imp);
+            let stop = Arc::clone(&stop);
+            let queue = Arc::clone(&queue);
+            std::thread::spawn(move || {
+                let mut buf = vec![0u8; READ_CHUNK];
+                loop {
+                    let n = match imp.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => n,
+                    };
+                    if stop.load(Ordering::Acquire) || !queue.push(&buf[..n], &stop) {
+                        break;
+                    }
+                }
+                queue.finish();
+            });
+        }
+        let consumer = {
+            let queue = Arc::clone(&queue);
             let stop = Arc::clone(&stop);
             std::thread::spawn(move || {
                 let _done = done_tx;
-                let mut buf = vec![0u8; 32 * 1024];
-                loop {
-                    match imp.read(&mut buf) {
-                        Ok(0) | Err(_) => return,
-                        Ok(n) => {
-                            if stop.load(Ordering::Acquire) {
-                                return;
-                            }
-                            on_data(&buf[..n]);
-                        }
-                    }
+                let mut spare = Vec::new();
+                while let Some(batch) = queue.take(&mut spare, &stop) {
+                    on_data(&batch);
+                    spare = batch;
+                    spare.clear();
                 }
             })
         };
@@ -144,14 +161,89 @@ impl Pty {
             }
             if start.elapsed() > REAP_TIMEOUT {
                 // A reader still blocked (a grandchild keeps the pty open on
-                // unix): stop forwarding and let the thread end on its own.
+                // unix): deliver what was read, stop forwarding and let the
+                // reader end on its own.
                 stop.store(true, Ordering::Release);
+                queue.wake();
+                let _ = consumer.join();
                 return Ok(code?);
             }
             self.imp.close();
         }
-        let _ = reader.join();
+        // The consumer ends after the reader, once everything was delivered.
+        let _ = consumer.join();
         Ok(code?)
+    }
+}
+
+/// Size of one pipe read.
+const READ_CHUNK: usize = 32 * 1024;
+/// The reader waits while this much output is waiting for `on_data`, so one
+/// batch is at most this plus one read.
+const MAX_PENDING: usize = 128 * 1024;
+
+/// Output read but not yet delivered, shared by the reader and the consumer.
+#[derive(Default)]
+struct Queue {
+    state: Mutex<QueueState>,
+    cond: Condvar,
+}
+
+#[derive(Default)]
+struct QueueState {
+    data: Vec<u8>,
+    finished: bool,
+}
+
+impl Queue {
+    fn lock(&self) -> std::sync::MutexGuard<'_, QueueState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Appends output, waiting while the queue is full. False when stopped.
+    fn push(&self, bytes: &[u8], stop: &AtomicBool) -> bool {
+        let mut g = self.lock();
+        while g.data.len() >= MAX_PENDING {
+            if stop.load(Ordering::Acquire) {
+                return false;
+            }
+            g = self.cond.wait(g).unwrap_or_else(|e| e.into_inner());
+        }
+        g.data.extend_from_slice(bytes);
+        drop(g);
+        self.cond.notify_all();
+        true
+    }
+
+    /// The output has ended.
+    fn finish(&self) {
+        self.lock().finished = true;
+        self.cond.notify_all();
+    }
+
+    fn wake(&self) {
+        let _g = self.lock();
+        self.cond.notify_all();
+    }
+
+    /// Waits for output and returns all of it (swapped with `spare`), or
+    /// `None` once the output ended (or was stopped) and everything was
+    /// taken.
+    fn take(&self, spare: &mut Vec<u8>, stop: &AtomicBool) -> Option<Vec<u8>> {
+        let mut g = self.lock();
+        loop {
+            if !g.data.is_empty() {
+                let batch = std::mem::replace(&mut g.data, std::mem::take(spare));
+                drop(g);
+                // The reader may be waiting for room.
+                self.cond.notify_all();
+                return Some(batch);
+            }
+            if g.finished || stop.load(Ordering::Acquire) {
+                return None;
+            }
+            g = self.cond.wait(g).unwrap_or_else(|e| e.into_inner());
+        }
     }
 }
 
@@ -207,6 +299,46 @@ mod tests {
         let (out, code) = stream_all(&p);
         assert!(out.contains("hello-pty"), "output missing: {out:?}");
         assert_eq!(code, 7);
+    }
+
+    #[test]
+    fn large_output_is_complete_before_exit() {
+        let p = start(pty_command(
+            "for /L %i in (1,1,3000) do @echo line-%i",
+            "i=1; while [ $i -le 3000 ]; do echo line-$i; i=$((i+1)); done",
+        ));
+        let (out, code) = stream_all(&p);
+        assert_eq!(code, 0);
+        assert!(out.contains("line-3000"), "last line missing");
+    }
+
+    #[test]
+    fn queue_batches_and_bounds() {
+        let q = Arc::new(Queue::default());
+        let stop = AtomicBool::new(false);
+        assert!(q.push(b"ab", &stop));
+        assert!(q.push(b"cd", &stop));
+        let mut spare = Vec::new();
+        assert_eq!(q.take(&mut spare, &stop).unwrap(), b"abcd");
+        // A full queue blocks the writer until the consumer takes it.
+        let writer = {
+            let q = Arc::clone(&q);
+            std::thread::spawn(move || {
+                let stop = AtomicBool::new(false);
+                let chunk = vec![1u8; READ_CHUNK];
+                for _ in 0..(4 * MAX_PENDING / READ_CHUNK) {
+                    assert!(q.push(&chunk, &stop));
+                }
+                q.finish();
+            })
+        };
+        let mut total = 0;
+        while let Some(batch) = q.take(&mut spare, &stop) {
+            assert!(batch.len() <= MAX_PENDING + READ_CHUNK);
+            total += batch.len();
+        }
+        writer.join().unwrap();
+        assert_eq!(total, 4 * MAX_PENDING);
     }
 
     #[test]
