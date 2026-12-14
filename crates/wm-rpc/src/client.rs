@@ -13,7 +13,7 @@ use tokio::sync::mpsc;
 use wm_api::{ClientInfo, Error, Event, ServerInfo, SubscribeInput, methods};
 
 use crate::conn::{Conn, RawEvent, RpcError};
-use crate::transport::read_endpoint;
+use crate::transport::{connect_tcp_within, read_endpoint};
 
 /// Launches the daemon when the socket is not reachable.
 pub type StartFn = Arc<dyn Fn() -> Result<(), Error> + Send + Sync>;
@@ -79,13 +79,20 @@ impl Subscription {
     }
 }
 
-const ATTEMPTS: usize = 20;
-const RETRY_DELAY: Duration = Duration::from_millis(150);
+/// How long dialing keeps retrying (the daemon may be starting).
+const DIAL_DEADLINE: Duration = Duration::from_secs(3);
+/// First pause between attempts; it doubles up to [`MAX_RETRY_DELAY`].
+const FIRST_RETRY_DELAY: Duration = Duration::from_millis(10);
+const MAX_RETRY_DELAY: Duration = Duration::from_millis(150);
+/// Connect limit for the TCP endpoint while retrying: a stale `wmd.endpoint`
+/// must not cost the OS's refused-connect retries (about 2 s on Windows).
+const TCP_ATTEMPT_TIMEOUT: Duration = Duration::from_millis(250);
 
 impl Client {
     /// Connects, handshakes and returns a ready client. When the daemon is
     /// unreachable and `opts.start` is set it is launched and the dial retried
-    /// (20 attempts, 150 ms apart; the daemon starts after the second failure).
+    /// for up to 3 s (the daemon starts after the first failure; attempts are
+    /// 10 ms apart at first, doubling up to 150 ms).
     pub async fn dial(opts: Options) -> Result<Client, Error> {
         let kind = if opts.kind.is_empty() {
             // Least privilege: an unnamed client is an agent, not the GUI.
@@ -190,8 +197,8 @@ async fn dial_once(
     }
     if transport != Transport::Unix {
         match read_endpoint(endpoint) {
-            Ok(ep) => match Conn::dial_tcp(&ep.addr).await {
-                Ok(c) => return Ok((c, Some(ep.token))),
+            Ok(ep) => match connect_tcp_within(&ep.addr, TCP_ATTEMPT_TIMEOUT).await {
+                Ok(s) => return Ok((Conn::new(s), Some(ep.token))),
                 Err(e) => last = format!("{last}; tcp {}: {e}", ep.addr),
             },
             Err(e) => last = format!("{last}; endpoint file: {e}"),
@@ -206,22 +213,25 @@ async fn dial_retry(
     transport: Transport,
     start: Option<StartFn>,
 ) -> Result<(Conn, Option<String>), Error> {
-    let mut last = String::new();
+    let deadline = tokio::time::Instant::now() + DIAL_DEADLINE;
+    let mut delay = FIRST_RETRY_DELAY;
     let mut started = false;
-    for attempt in 0..ATTEMPTS {
-        match dial_once(socket, endpoint, transport).await {
+    let last = loop {
+        let last = match dial_once(socket, endpoint, transport).await {
             Ok(r) => return Ok(r),
-            Err(e) => last = e,
-        }
-        if attempt >= 1
-            && !started
-            && let Some(start) = &start
-        {
+            Err(e) => e,
+        };
+        if !started && let Some(start) = &start {
             started = true;
             start()?;
         }
-        tokio::time::sleep(RETRY_DELAY).await;
-    }
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            break last;
+        }
+        tokio::time::sleep(delay.min(deadline - now)).await;
+        delay = (delay * 2).min(MAX_RETRY_DELAY);
+    };
     Err(Error::unavailable(format!(
         "cannot reach the server at {}: {last}",
         socket.display()

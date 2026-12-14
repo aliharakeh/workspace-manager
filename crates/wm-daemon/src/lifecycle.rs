@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
-use wm_api::{DataChanged, EVENT_DATA_CHANGED, Event, ServerInfo, methods};
+use wm_api::{DataChanged, EVENT_DATA_CHANGED, ServerInfo, methods};
 use wm_db::Db;
 use wm_rpc::{
     CancellationToken, Server, default_hello, handler, listen_local, listen_tcp, permit_by_registry,
@@ -33,19 +33,17 @@ impl Shared {
         *self.last.lock().unwrap() = Instant::now();
     }
 
-    fn broadcast(&self, typ: &str, app_id: i64, data: serde_json::Value) {
+    /// Serialized once, straight to the wire line, and only when a
+    /// subscribed client wants it.
+    fn broadcast<T: serde::Serialize + ?Sized>(&self, typ: &str, app_id: i64, data: &T) {
         self.touch();
-        self.server.broadcast(&Event {
-            kind: typ.to_string(),
-            app: app_id,
-            data,
-        });
+        self.server.broadcast_data(typ, app_id, data);
     }
 }
 
 impl Publisher for Shared {
     fn publish(&self, typ: &str, app_id: i64, data: serde_json::Value) {
-        self.broadcast(typ, app_id, data);
+        self.broadcast(typ, app_id, &data);
     }
 
     fn changed(&self, entity: &str, ids: &[i64]) {
@@ -53,11 +51,7 @@ impl Publisher for Shared {
             entity: entity.to_string(),
             ids: ids.to_vec(),
         };
-        self.broadcast(
-            EVENT_DATA_CHANGED,
-            0,
-            serde_json::to_value(d).unwrap_or_default(),
-        );
+        self.broadcast(EVENT_DATA_CHANGED, 0, &d);
     }
 }
 
@@ -107,11 +101,7 @@ impl Daemon {
             {
                 let s = shared.clone();
                 Arc::new(move |app_id, event: wm_services::RunnerEvent| {
-                    s.broadcast(
-                        wm_api::EVENT_RUNNER,
-                        app_id,
-                        serde_json::to_value(&event).unwrap_or_default(),
-                    );
+                    s.broadcast(wm_api::EVENT_RUNNER, app_id, &event);
                 })
             },
         ));

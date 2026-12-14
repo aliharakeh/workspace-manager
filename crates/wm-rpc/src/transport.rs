@@ -35,7 +35,15 @@ pub async fn connect_unix(path: &Path) -> io::Result<Stream> {
 
 /// Connects to a loopback TCP endpoint (`127.0.0.1:port`).
 pub async fn connect_tcp(addr: &str) -> io::Result<Stream> {
-    match tokio::time::timeout(DIAL_TIMEOUT, TcpStream::connect(addr)).await {
+    connect_tcp_within(addr, DIAL_TIMEOUT).await
+}
+
+/// [`connect_tcp`] with its own timeout. On Windows a connect to a loopback
+/// port nobody listens on is retried by the OS for about two seconds before
+/// it is refused, so the auto-start loop uses a short limit for a stale
+/// `wmd.endpoint` (a live daemon accepts in well under a millisecond).
+pub(crate) async fn connect_tcp_within(addr: &str, limit: Duration) -> io::Result<Stream> {
+    match tokio::time::timeout(limit, TcpStream::connect(addr)).await {
         Ok(Ok(s)) => {
             let _ = s.set_nodelay(true);
             Ok(Box::new(s))
@@ -222,18 +230,21 @@ mod winuds {
 
     use super::Stream;
 
-    const BUF: usize = 16 * 1024;
+    /// Per-thread copy buffer: a terminal burst moves in few syscalls.
+    const BUF: usize = 64 * 1024;
+    /// Capacity of the in-process pipe between the threads and the runtime.
+    const PIPE: usize = 256 * 1024;
 
     /// Bridges a blocking socket to an async duplex pipe with two threads.
     pub fn bridge(sock: UnixStream, handle: Handle) -> io::Result<DuplexStream> {
-        let (app, pipe) = tokio::io::duplex(64 * 1024);
+        let (app, pipe) = tokio::io::duplex(PIPE);
         let (mut pipe_r, mut pipe_w) = tokio::io::split(pipe);
         let mut rsock = sock.try_clone()?;
         let mut wsock = sock;
 
         let h = handle.clone();
         thread::spawn(move || {
-            let mut buf = [0u8; BUF];
+            let mut buf = vec![0u8; BUF];
             loop {
                 match rsock.read(&mut buf) {
                     Ok(0) | Err(_) => break,
@@ -247,7 +258,7 @@ mod winuds {
             let _ = h.block_on(pipe_w.shutdown());
         });
         thread::spawn(move || {
-            let mut buf = [0u8; BUF];
+            let mut buf = vec![0u8; BUF];
             loop {
                 match handle.block_on(pipe_r.read(&mut buf)) {
                     Ok(0) | Err(_) => break,

@@ -397,6 +397,76 @@ async fn event_filtering() {
 }
 
 #[tokio::test]
+async fn no_events_before_subscribe() {
+    let f = fixture().await;
+    // A raw connection listening for events but never subscribing.
+    let quiet = Conn::new(connect_unix(&f.socket).await.unwrap());
+    quiet
+        .call_value(methods::HELLO, &json!({"kind": "agent"}))
+        .await
+        .unwrap();
+    let mut quiet_rx = quiet.events();
+    let sub = Client::dial(opts(&f, "gui", Transport::Unix))
+        .await
+        .unwrap();
+    let mut sub_rx = sub.subscribe(&SubscribeInput::default()).await.unwrap();
+
+    f.server.broadcast(&ev(wm_api::EVENT_RUNNER, 1));
+    f.server.broadcast(&ev(wm_api::EVENT_DATA_CHANGED, 0));
+    for want in [wm_api::EVENT_RUNNER, wm_api::EVENT_DATA_CHANGED] {
+        let e = tokio::time::timeout(Duration::from_secs(5), sub_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(e.kind, want);
+    }
+    // Round-trip a call so anything pushed earlier would have arrived.
+    quiet.call_value(methods::APPS_GET, &()).await.unwrap();
+    assert!(
+        quiet_rx.try_recv().is_err(),
+        "unsubscribed client got an event"
+    );
+
+    // Subscribing later starts the stream.
+    quiet
+        .call_value(methods::SUBSCRIBE, &SubscribeInput::default())
+        .await
+        .unwrap();
+    f.server.broadcast(&ev(wm_api::EVENT_RUNNER, 2));
+    let raw = tokio::time::timeout(Duration::from_secs(5), quiet_rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(raw.data["appId"], 2);
+}
+
+#[tokio::test]
+async fn burst_of_events_arrives_in_order() {
+    // Many queued lines are written in batches; order and framing must hold.
+    let f = fixture().await;
+    let c = Client::dial(opts(&f, "gui", Transport::Unix))
+        .await
+        .unwrap();
+    let mut sub = c.subscribe(&SubscribeInput::default()).await.unwrap();
+    let big = "x".repeat(70 * 1024);
+    for i in 1..=200 {
+        f.server.broadcast(&Event {
+            kind: wm_api::EVENT_RUNNER.into(),
+            app: i,
+            data: json!({"s": big}),
+        });
+    }
+    for i in 1..=200 {
+        let e = tokio::time::timeout(Duration::from_secs(10), sub.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(e.app, i);
+        assert_eq!(e.data["s"].as_str().unwrap().len(), big.len());
+    }
+}
+
+#[tokio::test]
 async fn events_have_the_wire_shape_clients_expect() {
     // {event, data} with data being the serialized api.Event.
     let f = fixture().await;

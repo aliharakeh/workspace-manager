@@ -13,6 +13,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
+use crate::server::gather;
 use crate::transport::{Stream, connect_tcp, connect_unix};
 use crate::wire::{Message, parse_line, to_line};
 
@@ -60,8 +61,8 @@ pub struct RawEvent {
 
 impl RawEvent {
     /// Decodes the payload as a `wm_api::Event`.
-    pub fn parse(&self) -> Option<wm_api::Event> {
-        serde_json::from_value(self.data.clone()).ok()
+    pub fn parse(self) -> Option<wm_api::Event> {
+        serde_json::from_value(self.data).ok()
     }
 }
 
@@ -109,12 +110,14 @@ impl Conn {
 
         let w = inner.clone();
         tokio::spawn(async move {
+            let mut batch = Vec::new();
             loop {
                 tokio::select! {
                     _ = w.done.cancelled() => break,
                     line = rx.recv() => match line {
                         Some(l) => {
-                            if wr.write_all(&l).await.is_err() || wr.flush().await.is_err() {
+                            gather(&mut batch, l, &mut rx);
+                            if wr.write_all(&batch).await.is_err() || wr.flush().await.is_err() {
                                 w.fail();
                                 break;
                             }

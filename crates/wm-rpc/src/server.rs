@@ -139,9 +139,25 @@ pub fn permit_by_registry() -> PermitFn {
     })
 }
 
+/// One outbound line: a reply owned by one connection, or a broadcast
+/// serialized once and shared by every connection that receives it.
+pub(crate) enum OutLine {
+    Owned(Vec<u8>),
+    Shared(Arc<[u8]>),
+}
+
+impl AsRef<[u8]> for OutLine {
+    fn as_ref(&self) -> &[u8] {
+        match self {
+            OutLine::Owned(v) => v,
+            OutLine::Shared(a) => a,
+        }
+    }
+}
+
 struct ConnShared {
     id: u64,
-    tx: mpsc::UnboundedSender<Vec<u8>>,
+    tx: mpsc::UnboundedSender<OutLine>,
     state: Mutex<ConnState>,
     cancel: CancellationToken,
 }
@@ -149,7 +165,9 @@ struct ConnShared {
 #[derive(Default)]
 struct ConnState {
     kind: String,
-    filter: SubscribeInput,
+    /// `None` until the client calls `events.subscribe`: nothing is pushed to
+    /// a connection that never asked for events.
+    filter: Option<SubscribeInput>,
 }
 
 impl ConnShared {
@@ -159,7 +177,7 @@ impl ConnShared {
 
     fn send(&self, msg: &Message) {
         if let Some(line) = to_line(msg) {
-            let _ = self.tx.send(line);
+            let _ = self.tx.send(OutLine::Owned(line));
         }
     }
 
@@ -305,27 +323,44 @@ impl Server {
     /// Pushes a notification to every connection whose filter accepts it.
     /// Never blocks: each connection has an unbounded outbound queue.
     pub fn broadcast(&self, ev: &Event) {
-        let conns: Vec<Arc<ConnShared>> =
-            self.inner.conns.lock().unwrap().values().cloned().collect();
-        let mut line: Option<Vec<u8>> = None;
-        for c in conns {
-            let matches = c.state.lock().unwrap().filter.matches(ev);
-            if !matches {
-                continue;
-            }
-            if line.is_none() {
-                let Ok(data) = serde_json::to_value(ev) else {
-                    return;
-                };
-                line = to_line(&Message {
-                    event: Some(ev.kind.clone()),
-                    data: Some(data),
-                    ..Default::default()
-                });
-            }
-            if let Some(l) = &line {
-                let _ = c.tx.send(l.clone());
-            }
+        self.broadcast_data(&ev.kind, ev.app, &ev.data);
+    }
+
+    /// [`broadcast`](Server::broadcast) without building an [`Event`]: the
+    /// payload is serialized straight to the wire line, once, and only when
+    /// some subscribed connection's filter accepts it. The line is the same
+    /// JSON as `{"event": kind, "data": Event{kind, app, data}}`.
+    pub fn broadcast_data<T: Serialize + ?Sized>(&self, kind: &str, app: i64, data: &T) {
+        let probe = Event {
+            kind: kind.to_string(),
+            app,
+            data: Value::Null,
+        };
+        let targets: Vec<Arc<ConnShared>> = self
+            .inner
+            .conns
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|c| {
+                c.state
+                    .lock()
+                    .unwrap()
+                    .filter
+                    .as_ref()
+                    .is_some_and(|f| f.matches(&probe))
+            })
+            .cloned()
+            .collect();
+        if targets.is_empty() {
+            return;
+        }
+        let Some(line) = event_line(kind, app, data) else {
+            return;
+        };
+        let line: Arc<[u8]> = line.into();
+        for c in targets {
+            let _ = c.tx.send(OutLine::Shared(line.clone()));
         }
     }
 
@@ -351,6 +386,61 @@ impl Registerer for Server {
     }
 }
 
+/// Writes `{"event":K,"data":{["appId":A,]["data":D,]"type":K}}\n`, the same
+/// JSON `to_line(Message{event, data: to_value(Event)})` produces, without the
+/// intermediate `Value`s. `data` is omitted when it serializes to `null`, and
+/// `appId` when it is 0, as `Event`'s serde attributes do. Key order may
+/// differ from the old encoding; clients parse the JSON.
+fn event_line<T: Serialize + ?Sized>(kind: &str, app: i64, data: &T) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(128);
+    out.extend_from_slice(b"{\"event\":");
+    serde_json::to_writer(&mut out, kind).ok()?;
+    // Keys in the order the old `to_value(Event)` map wrote them (sorted).
+    out.extend_from_slice(b",\"data\":{");
+    if app != 0 {
+        out.extend_from_slice(b"\"appId\":");
+        out.extend_from_slice(app.to_string().as_bytes());
+        out.push(b',');
+    }
+    let mark = out.len();
+    out.extend_from_slice(b"\"data\":");
+    let start = out.len();
+    serde_json::to_writer(&mut out, data).ok()?;
+    if &out[start..] == b"null" {
+        out.truncate(mark);
+    } else {
+        out.push(b',');
+    }
+    out.extend_from_slice(b"\"type\":");
+    serde_json::to_writer(&mut out, kind).ok()?;
+    out.extend_from_slice(b"}}\n");
+    Some(out)
+}
+
+/// Maximum bytes gathered into one write when several lines are queued.
+pub(crate) const WRITE_BATCH: usize = 256 * 1024;
+
+/// Appends `first` and whatever else is already queued (up to
+/// [`WRITE_BATCH`]) to `buf`, so a burst goes out in one write and flush.
+pub(crate) fn gather<L: AsRef<[u8]>>(
+    buf: &mut Vec<u8>,
+    first: L,
+    rx: &mut mpsc::UnboundedReceiver<L>,
+) {
+    buf.clear();
+    if buf.capacity() > 2 * WRITE_BATCH {
+        // A single huge line grew it; don't keep that memory per connection.
+        buf.shrink_to(WRITE_BATCH);
+    }
+    buf.extend_from_slice(first.as_ref());
+    while buf.len() < WRITE_BATCH {
+        match rx.try_recv() {
+            Ok(l) => buf.extend_from_slice(l.as_ref()),
+            Err(_) => break,
+        }
+    }
+}
+
 fn token_ok(params: &Option<Value>, token: &str) -> bool {
     let Some(Value::Object(o)) = params else {
         return false;
@@ -369,7 +459,7 @@ fn token_ok(params: &Option<Value>, token: &str) -> bool {
 
 async fn run_conn(inner: Arc<Inner>, stream: Stream, token: Option<String>) {
     let (rd, mut wr) = tokio::io::split(stream);
-    let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
+    let (tx, mut rx) = mpsc::unbounded_channel::<OutLine>();
     let cancel = inner.closed.child_token();
     let conn = Arc::new(ConnShared {
         id: inner.next_conn.fetch_add(1, Ordering::Relaxed),
@@ -381,12 +471,14 @@ async fn run_conn(inner: Arc<Inner>, stream: Stream, token: Option<String>) {
 
     let wcancel = cancel.clone();
     let writer = tokio::spawn(async move {
+        let mut batch = Vec::new();
         loop {
             tokio::select! {
                 _ = wcancel.cancelled() => break,
                 line = rx.recv() => match line {
                     Some(l) => {
-                        if wr.write_all(&l).await.is_err() || wr.flush().await.is_err() {
+                        gather(&mut batch, l, &mut rx);
+                        if wr.write_all(&batch).await.is_err() || wr.flush().await.is_err() {
                             break;
                         }
                     }
@@ -477,7 +569,7 @@ async fn dispatch(inner: Arc<Inner>, conn: Arc<ConnShared>, method: String, msg:
         };
         match parsed {
             Ok(f) => {
-                conn.state.lock().unwrap().filter = f;
+                conn.state.lock().unwrap().filter = Some(f);
                 conn.reply(id, Ok(json!({"ok": true})));
             }
             Err(e) => conn.reply(
@@ -518,6 +610,52 @@ async fn dispatch(inner: Arc<Inner>, conn: Arc<ConnShared>, method: String, msg:
         Err(e) => {
             tracing::error!("handler for {method} failed: {e}");
             conn.reply_wire(id, CODE_INTERNAL, format!("handler for {method} panicked"));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn old_line(ev: &Event) -> Vec<u8> {
+        to_line(&Message {
+            event: Some(ev.kind.clone()),
+            data: Some(serde_json::to_value(ev).unwrap()),
+            ..Default::default()
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn event_line_matches_message_encoding() {
+        let cases = [
+            (
+                "runnerEvent",
+                7,
+                json!({"type": "log", "data": "aGk=\"\\\n"}),
+            ),
+            ("dataChanged", 0, json!({"entity": "app", "ids": [1, 2]})),
+            ("blueprintEvent", -3, Value::Null),
+            ("we\"ird\u{1}", 0, json!([1, "two", null])),
+            ("x", 1, json!("")),
+        ];
+        for (kind, app, data) in cases {
+            let ev = Event {
+                kind: kind.into(),
+                app,
+                data: data.clone(),
+            };
+            // Compared as JSON: the old line's key order depends on whether
+            // serde_json's `preserve_order` is unified on by another crate in
+            // the build, and no client depends on key order.
+            let new = event_line(kind, app, &data).unwrap();
+            let old = old_line(&ev);
+            assert_eq!(new.last(), Some(&b'\n'));
+            assert_eq!(
+                serde_json::from_slice::<Value>(&new).unwrap(),
+                serde_json::from_slice::<Value>(&old).unwrap()
+            );
         }
     }
 }
