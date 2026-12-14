@@ -193,10 +193,10 @@ impl Ops {
     ) -> Result<t::SharedEnvVar> {
         let set = self.get_shared_set(set_id)?;
         let f = new_env_fields(&body)?;
-        let row = self
-            .db
-            .with(|q| {
-                q.create_workspace_env_var(&CreateWorkspaceEnvVarParams {
+        // One transaction: the variable and its mirrored rows land together.
+        let (row, apps) = self.db.tx(|q| {
+            let row = q
+                .create_workspace_env_var(&CreateWorkspaceEnvVarParams {
                     workspace_config_set_id: set_id,
                     key: f.key.clone(),
                     value: f.value.clone(),
@@ -204,10 +204,13 @@ impl Ops {
                     options: f.options.clone(),
                     selected: f.selected.clone(),
                 })
-            })
-            .map_err(|e| e.or_unique("Variable key already exists in this shared config set"))?;
-        // Every config set linked to this one takes the new variable.
-        let apps = self.db.with(|q| self.mirror_shared_set(q, set_id, false))?;
+                .map_err(|e| {
+                    e.or_unique("Variable key already exists in this shared config set")
+                })?;
+            // Every config set linked to this one takes the new variable.
+            let apps = self.mirror_shared_set(q, set_id, false)?;
+            Ok((row, apps))
+        })?;
         self.changed("sharedSet", &[set.workspace_id]);
         self.changed("envVar", &apps);
         Ok(shared_var_from(&row, Vec::new()))

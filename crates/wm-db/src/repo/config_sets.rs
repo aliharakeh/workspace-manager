@@ -3,6 +3,7 @@
 use crate::db::Q;
 use crate::error::{Error, Result};
 use crate::models::ConfigSet;
+use crate::repo::run_configs::named_run_configs;
 use wm_api::types as t;
 
 pub fn config_set_from(row: &ConfigSet) -> t::ConfigSet {
@@ -40,19 +41,31 @@ impl Q<'_> {
         self.get_app_t(app_id)
     }
 
+    /// Config sets with the name of their shared set, in one query (a LEFT
+    /// JOIN instead of one lookup per linked set).
+    fn named_config_sets(&self, filter: &str, id: i64) -> Result<Vec<t::ConfigSet>> {
+        let sql = format!(
+            "SELECT cs.*, ws.name AS shared_set_name FROM config_sets cs \
+             LEFT JOIN workspace_config_sets ws ON ws.id = cs.shared_set_id \
+             WHERE {filter} = ? ORDER BY cs.name COLLATE NOCASE ASC"
+        );
+        let mut stmt = self.conn().prepare_cached(&sql)?;
+        let rows = stmt.query_map([id], |r| {
+            let mut out = config_set_from(&ConfigSet::from_row(r)?);
+            out.shared_set_name = r.get("shared_set_name")?;
+            Ok(out)
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn get_config_set_t(&self, id: i64) -> Result<t::ConfigSet> {
-        let row = self
-            .get_config_set(id)?
-            .ok_or_else(|| Error::msg("Config set not found"))?;
-        Ok(self.named_config_set(&row))
+        self.named_config_sets("cs.id", id)?
+            .pop()
+            .ok_or_else(|| Error::msg("Config set not found"))
     }
 
     pub fn list_config_sets_by_app_t(&self, app_id: i64) -> Result<Vec<t::ConfigSet>> {
-        Ok(self
-            .list_config_sets_by_app(app_id)?
-            .iter()
-            .map(|r| self.named_config_set(r))
-            .collect())
+        self.named_config_sets("cs.app_id", app_id)
     }
 
     pub fn create_config_set_t(&self, app_id: i64, name: &str) -> Result<t::ConfigSet> {
@@ -98,11 +111,16 @@ impl Q<'_> {
     pub fn config_set_detail_t(&self, set: &t::ConfigSet) -> Result<t::ConfigSetDetail> {
         let env_vars = self.list_env_vars_t(set.id)?;
         let templates = self.list_templates_t(set.id)?;
-        let dev_config = self.get_run_config_by_config_set_t(set.id, t::KIND_DEV)?;
-        let prod_config = self.get_run_config_by_config_set_t(set.id, t::KIND_PROD)?;
-        let build_config = self.get_run_config_by_config_set_t(set.id, t::KIND_BUILD)?;
-        let setup_config = self.get_run_config_by_config_set_t(set.id, t::KIND_SETUP)?;
-        let run_configs = self.list_run_configs_t(set.id)?;
+        // One load of the set's configurations (with their commands): the
+        // legacy fields take the raw row of their kind, the list applies the
+        // naming rules of list_run_configs_t.
+        let raw = self.list_run_configs_raw(set.id)?;
+        let legacy = |kind: &str| raw.iter().find(|c| c.kind == kind).cloned();
+        let dev_config = legacy(t::KIND_DEV);
+        let prod_config = legacy(t::KIND_PROD);
+        let build_config = legacy(t::KIND_BUILD);
+        let setup_config = legacy(t::KIND_SETUP);
+        let run_configs = named_run_configs(raw);
         Ok(t::ConfigSetDetail {
             run_configs,
             config_set: set.clone(),

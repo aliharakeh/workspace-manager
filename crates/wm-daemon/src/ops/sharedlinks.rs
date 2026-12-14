@@ -92,11 +92,14 @@ impl Ops {
     /// from its script) are added. It never runs a script. Variables the config
     /// set already defines itself are left alone.
     pub fn shared_links_refresh(&self) -> wm_api::Result<t::OkResult> {
-        let ids = self.db.with(|q| q.list_linked_shared_set_ids())?;
-        let mut apps = Vec::new();
-        for id in ids {
-            apps.extend(self.db.with(|q| self.mirror_shared_set(q, id, false))?);
-        }
+        // One transaction for the whole pass: one commit, not one per row.
+        let apps = self.db.tx(|q| {
+            let mut apps = Vec::new();
+            for id in q.list_linked_shared_set_ids()? {
+                apps.extend(self.mirror_shared_set(q, id, false)?);
+            }
+            Ok(apps)
+        })?;
         if !apps.is_empty() {
             self.changed("envVar", &apps);
         }

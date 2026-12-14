@@ -62,23 +62,32 @@ pub fn run_command_from(row: &RunCommand) -> t::RunCommand {
     }
 }
 
+/// The listing rules of list_run_configs_t over stored configurations.
+pub(crate) fn named_run_configs(raw: Vec<t::RunConfig>) -> Vec<t::RunConfig> {
+    raw.into_iter()
+        .filter(|c| !(c.name.is_empty() && c.commands.is_empty()))
+        .map(|mut c| {
+            if c.name.is_empty() {
+                c.name = default_run_name(&c.kind);
+            }
+            c
+        })
+        .collect()
+}
 impl Q<'_> {
     /// Lists the set's named configurations. A row with no name and no
     /// commands is an empty legacy placeholder and is left out; one with
     /// commands but no name shows its default name.
     pub fn list_run_configs_t(&self, set_id: i64) -> Result<Vec<t::RunConfig>> {
-        let mut out = Vec::new();
-        for row in self.list_run_configs(set_id)? {
-            let mut cfg = self.with_commands(&row)?;
-            if cfg.name.is_empty() && cfg.commands.is_empty() {
-                continue;
-            }
-            if cfg.name.is_empty() {
-                cfg.name = default_run_name(&cfg.kind);
-            }
-            out.push(cfg);
-        }
-        Ok(out)
+        Ok(named_run_configs(self.list_run_configs_raw(set_id)?))
+    }
+
+    /// Every configuration row of the set with its commands, as stored.
+    pub(crate) fn list_run_configs_raw(&self, set_id: i64) -> Result<Vec<t::RunConfig>> {
+        self.list_run_configs(set_id)?
+            .iter()
+            .map(|row| self.with_commands(row))
+            .collect()
     }
 
     /// Commits metadata and commands together, including on legacy calls.

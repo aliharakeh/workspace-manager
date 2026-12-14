@@ -42,60 +42,59 @@ impl Ops {
         };
         let entries = format.parse(&content).map_err(Error::failed)?;
         let set = self.target_set(app_id, set_id)?;
-        for e in &entries {
-            let _ = self
-                .db
-                .with(|q| q.upsert_env_var_by_key(set.id, &e.key, &e.value, false));
-        }
         let mut result = t::ImportEnvResult {
             path: abs_path.to_string_lossy().into_owned(),
             format: format.label.to_string(),
             imported: entries.len() as i64,
             ..Default::default()
         };
-        result.vars = self.db.with(|q| q.list_env_vars_t(set.id))?;
         let rel = to_project_relative(&resolved, &abs_path).unwrap_or(base);
-        if let Ok(tpl_content) = format.to_template(&content) {
-            let existing = self.db.with(|q| q.get_template_by_path(set.id, &rel));
-            match existing {
+        let tpl_content = format.to_template(&content).ok();
+        // One transaction for every upsert and the template: one commit, and
+        // the import lands whole. A failing entry is skipped, as before.
+        let (vars, template) = self.db.tx(|q| {
+            for e in &entries {
+                let _ = q.atomic(|q| q.upsert_env_var_by_key(set.id, &e.key, &e.value, false));
+            }
+            let vars = q.list_env_vars_t(set.id)?;
+            let Some(tpl_content) = tpl_content else {
+                return Ok((vars, None));
+            };
+            let template = match q.get_template_by_path(set.id, &rel) {
                 Ok(Some(existing)) => {
-                    let row = self
-                        .db
-                        .with(|q| {
-                            q.update_template(&UpdateTemplateParams {
-                                file_path: existing.file_path.clone(),
-                                content: tpl_content,
-                                private: existing.private,
-                                id: existing.id,
-                            })
+                    let row = q
+                        .update_template(&UpdateTemplateParams {
+                            file_path: existing.file_path.clone(),
+                            content: tpl_content,
+                            private: existing.private,
+                            id: existing.id,
                         })
                         .ok()
                         .flatten();
-                    result.template = Some(t::ImportTemplateResult {
+                    Some(t::ImportTemplateResult {
                         id: row.map(|r| r.id).unwrap_or(0),
-                        file_path: rel,
+                        file_path: rel.clone(),
                         created: false,
-                    });
+                    })
                 }
-                _ => {
-                    let created = self.db.with(|q| {
-                        q.create_template(&CreateTemplateParams {
-                            config_set_id: set.id,
-                            file_path: rel.clone(),
-                            content: tpl_content,
-                            private: bool_int(false),
-                        })
-                    });
-                    if let Ok(row) = created {
-                        result.template = Some(t::ImportTemplateResult {
-                            id: row.id,
-                            file_path: rel,
-                            created: true,
-                        });
-                    }
-                }
-            }
-        }
+                _ => q
+                    .create_template(&CreateTemplateParams {
+                        config_set_id: set.id,
+                        file_path: rel.clone(),
+                        content: tpl_content,
+                        private: bool_int(false),
+                    })
+                    .ok()
+                    .map(|row| t::ImportTemplateResult {
+                        id: row.id,
+                        file_path: rel.clone(),
+                        created: true,
+                    }),
+            };
+            Ok((vars, template))
+        })?;
+        result.vars = vars;
+        result.template = template;
         self.changed("envVar", &[app_id]);
         self.changed("template", &[app_id]);
         Ok(result)

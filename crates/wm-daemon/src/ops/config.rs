@@ -64,14 +64,18 @@ impl Ops {
                 }
             }
         }
-        let set = self.db.with(|q| q.create_config_set_t(app_id, &name))?;
-        if let Some(src) = body.copy_from_id {
-            self.db
-                .with(|q| q.copy_from(src, set.id, body.parts.as_ref()))?;
-        }
-        if body.activate.unwrap_or(true) {
-            let _ = self.db.with(|q| q.set_active_config_set_t(app_id, set.id));
-        }
+        // One transaction: the new set, its copied rows and the activation
+        // commit together (a failed copy leaves no empty set behind).
+        let set = self.db.tx(|q| {
+            let set = q.create_config_set_t(app_id, &name)?;
+            if let Some(src) = body.copy_from_id {
+                q.copy_from(src, set.id, body.parts.as_ref())?;
+            }
+            if body.activate.unwrap_or(true) {
+                let _ = q.set_active_config_set_t(app_id, set.id);
+            }
+            Ok(set)
+        })?;
         self.changed("configSet", &[app_id]);
         Ok(set)
     }
@@ -142,7 +146,7 @@ impl Ops {
                 ));
             }
         }
-        self.db.with(|q| q.copy_from(source_id, id, parts))?;
+        self.db.tx(|q| q.copy_from(source_id, id, parts))?;
         self.changed("configSet", &[target.app_id]);
         Ok(self.db.with(|q| q.get_config_set_t(id))?)
     }
