@@ -741,6 +741,56 @@ fn transactions_commit_and_roll_back() {
 }
 
 #[test]
+fn opens_in_wal_mode_and_checkpoints_when_quiet() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Db::open_in(dir.path()).unwrap();
+    let wal = dir.path().join(format!("{}-wal", crate::DB_FILE));
+    let wal_len = || std::fs::metadata(&wal).map(|m| m.len()).unwrap_or(0);
+    let (mode, sync): (String, i64) = db
+        .with_conn(|c| {
+            Ok((
+                c.query_row("PRAGMA journal_mode", [], |r| r.get(0))?,
+                c.query_row("PRAGMA synchronous", [], |r| r.get(0))?,
+            ))
+        })
+        .unwrap();
+    assert_eq!(mode, "wal");
+    assert_eq!(sync, 1, "synchronous=NORMAL");
+
+    // Nothing written: no checkpoint.
+    assert!(!db.checkpoint_tick().unwrap());
+    db.with(|q| q.create_workspace_t("w", None, None).map(|_| ()))
+        .unwrap();
+    assert!(wal_len() > 0, "the commit went to the log");
+    // First tick sees new writes: still busy, waits.
+    assert!(!db.checkpoint_tick().unwrap());
+    // Next tick, nothing new: quiet, checkpoint and truncate the log.
+    assert!(db.checkpoint_tick().unwrap());
+    assert_eq!(wal_len(), 0, "the log was folded into the main file");
+    assert!(!db.checkpoint_tick().unwrap());
+
+    // The main file alone holds the data.
+    db.with(|q| q.create_workspace_t("x", None, None).map(|_| ()))
+        .unwrap();
+    db.close().unwrap();
+    assert!(!wal.exists() || wal_len() == 0);
+    let copy = tempfile::tempdir().unwrap();
+    std::fs::copy(
+        dir.path().join(crate::DB_FILE),
+        copy.path().join(crate::DB_FILE),
+    )
+    .unwrap();
+    let reopened = Db::open_in(copy.path()).unwrap();
+    let names: Vec<String> = reopened
+        .with(|q| q.list_workspaces_t())
+        .unwrap()
+        .into_iter()
+        .map(|w| w.name)
+        .collect();
+    assert_eq!(names, ["w", "x"]);
+}
+
+#[test]
 fn open_seeds_ready_url_patterns_once() {
     let dir = tempfile::tempdir().unwrap();
     let n = {

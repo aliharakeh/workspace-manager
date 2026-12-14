@@ -22,6 +22,10 @@ use crate::ops::{Ops, Publisher};
 /// Run sessions count as activity, so a started app keeps it alive.
 pub const IDLE_EXIT: Duration = Duration::from_secs(10 * 60);
 
+/// How often the daemon looks for writes to checkpoint: the log reaches the
+/// main file between one and two ticks after writes pause.
+const CHECKPOINT_TICK: Duration = Duration::from_secs(2);
+
 /// What the idle watcher and the publisher share.
 struct Shared {
     server: Server,
@@ -181,6 +185,7 @@ impl Daemon {
             });
         }
         tokio::spawn(self.clone().watch_idle(serve_cancel.clone()));
+        tokio::spawn(self.clone().checkpoint_when_quiet(serve_cancel.clone()));
 
         // A loopback TCP endpoint for clients that cannot open the unix socket
         // (Node on Windows). Connections must present the token in the endpoint
@@ -207,6 +212,16 @@ impl Daemon {
         {
             let o = self.ops.clone();
             let _ = tokio::task::spawn_blocking(move || o.runner_stop_all()).await;
+        }
+        // Stopping the apps may have written (sessions, diagnostics): fold the
+        // write-ahead log into the main file before the process goes away.
+        {
+            let db = self.ops.db.clone();
+            match tokio::task::spawn_blocking(move || db.checkpoint()).await {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => self.logf(&format!("final checkpoint failed: {e}")),
+                Err(e) => self.logf(&format!("final checkpoint failed: {e}")),
+            }
         }
         self.server.close();
         let _ = std::fs::remove_file(self.endpoint_path());
@@ -243,6 +258,25 @@ impl Daemon {
                 self.logf(&format!("idle for {idle:?} with nothing running, exiting"));
                 cancel.cancel();
                 return;
+            }
+        }
+    }
+
+    /// Copies the write-ahead log into the main database file once writes
+    /// pause for a tick (or every `CHECKPOINT_MAX_DELAY` under constant
+    /// writes), so the main file is current whenever the daemon is idle.
+    async fn checkpoint_when_quiet(self: Arc<Self>, cancel: CancellationToken) {
+        let mut tick = tokio::time::interval(CHECKPOINT_TICK);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        tick.tick().await;
+        loop {
+            tokio::select! {
+                _ = cancel.cancelled() => return,
+                _ = tick.tick() => {}
+            }
+            let db = self.ops.db.clone();
+            if let Ok(Err(e)) = tokio::task::spawn_blocking(move || db.checkpoint_tick()).await {
+                self.logf(&format!("checkpoint failed: {e}"));
             }
         }
     }

@@ -5,6 +5,7 @@ use crate::{lock, schema, seed};
 use rusqlite::{Connection, TransactionBehavior};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 /// The database file name inside the data folder (`paths.go`).
 pub const DB_FILE: &str = "workspace-manager.sqlite";
@@ -28,6 +29,34 @@ pub fn db_path(data_dir: &Path) -> PathBuf {
 pub struct Db {
     conn: Mutex<Connection>,
     data_dir: PathBuf,
+    ckpt: Mutex<CheckpointState>,
+}
+
+/// Prepared statements kept per connection.
+const STATEMENT_CACHE: usize = 128;
+
+/// A busy database is checkpointed at least this often, even if its writes
+/// never pause.
+pub const CHECKPOINT_MAX_DELAY: Duration = Duration::from_secs(30);
+
+/// What `checkpoint_tick` remembers between ticks.
+struct CheckpointState {
+    /// `total_changes` at the previous tick.
+    seen: u64,
+    /// `total_changes` at the last checkpoint.
+    done: u64,
+    /// When the first write not yet checkpointed was noticed.
+    pending_since: Option<Instant>,
+}
+
+impl CheckpointState {
+    fn new(changes: u64) -> Self {
+        CheckpointState {
+            seen: changes,
+            done: changes,
+            pending_since: None,
+        }
+    }
 }
 
 impl Db {
@@ -44,18 +73,42 @@ impl Db {
         let data_dir = data_dir.into();
         std::fs::create_dir_all(&data_dir)?;
         let conn = Connection::open(db_path(&data_dir))?;
-        // The Go DSN: foreign_keys(1), journal_mode(DELETE), busy_timeout(5000).
         conn.busy_timeout(std::time::Duration::from_millis(5000))?;
-        conn.pragma_update(None, "journal_mode", "DELETE")?;
+        // Write-ahead log: a commit appends to `-wal` instead of creating,
+        // syncing and deleting a rollback journal (about 4.5 ms per commit on
+        // Windows). With `synchronous=NORMAL` a commit is not fsynced; the
+        // daemon checkpoints the log into the main file once writes go quiet
+        // and at shutdown (`checkpoint_tick`, `checkpoint`), so only an OS
+        // crash or power cut in that short window can lose the latest commits,
+        // and never corrupts the file. A crash of the process itself loses
+        // nothing. The Go build opens with journal_mode(DELETE), which turns
+        // WAL off again; both directions are safe.
+        let mode: String =
+            conn.pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get(0))?;
+        if !mode.eq_ignore_ascii_case("wal") {
+            // Filesystems without shared memory (network drives) refuse WAL:
+            // keep the rollback journal and full syncs there.
+            conn.pragma_update(None, "journal_mode", "DELETE")?;
+        } else {
+            conn.pragma_update(None, "synchronous", "NORMAL")?;
+        }
         conn.pragma_update(None, "foreign_keys", "ON")?;
+        // The repo has about 90 distinct statements; rusqlite caches 16 by
+        // default, so most `prepare_cached` calls would re-prepare.
+        conn.set_prepared_statement_cache_capacity(STATEMENT_CACHE);
         lock::with_migration_lock(&data_dir, || schema::apply(&conn, &data_dir))?;
         lock::with_migration_lock(&data_dir, || {
             seed::ensure_ready_url_patterns_seeded(&Q::new(&conn, &data_dir))
         })?;
-        Ok(Db {
+        let changes = conn.total_changes();
+        let db = Db {
             conn: Mutex::new(conn),
             data_dir,
-        })
+            ckpt: Mutex::new(CheckpointState::new(changes)),
+        };
+        // Folds a log left by a crashed daemon into the main file right away.
+        let _ = db.checkpoint();
+        Ok(db)
     }
 
     pub fn data_dir(&self) -> &Path {
@@ -89,8 +142,52 @@ impl Db {
         f(&self.guard())
     }
 
-    /// Closes the connection, reporting a failure.
+    /// Copies every committed transaction from the write-ahead log into the
+    /// main database file, syncs it and empties the log
+    /// (`wal_checkpoint(TRUNCATE)`). A no-op without WAL. Called at shutdown
+    /// and by `checkpoint_tick`.
+    pub fn checkpoint(&self) -> Result<()> {
+        let conn = self.guard();
+        let busy: i64 = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
+        let changes = conn.total_changes();
+        drop(conn);
+        if busy != 0 {
+            // Another connection (a test, an external tool) holds a read
+            // lock; the next tick tries again.
+            return Err(Error::msg("checkpoint blocked by another connection"));
+        }
+        let mut s = self.ckpt.lock().unwrap_or_else(|e| e.into_inner());
+        s.seen = changes;
+        s.done = changes;
+        s.pending_since = None;
+        Ok(())
+    }
+
+    /// Called periodically: checkpoints once the database has been written to
+    /// and then stayed quiet for a whole tick, or when writes have kept coming
+    /// for `CHECKPOINT_MAX_DELAY`. Returns whether it checkpointed.
+    pub fn checkpoint_tick(&self) -> Result<bool> {
+        let changes = self.guard().total_changes();
+        let due = {
+            let mut s = self.ckpt.lock().unwrap_or_else(|e| e.into_inner());
+            if changes == s.done {
+                return Ok(false);
+            }
+            let since = *s.pending_since.get_or_insert_with(Instant::now);
+            let quiet = changes == s.seen;
+            s.seen = changes;
+            quiet || since.elapsed() >= CHECKPOINT_MAX_DELAY
+        };
+        if due {
+            self.checkpoint()?;
+        }
+        Ok(due)
+    }
+
+    /// Closes the connection, reporting a failure. The last connection to
+    /// close also checkpoints the log and removes it.
     pub fn close(self) -> Result<()> {
+        let _ = self.checkpoint();
         let conn = self.conn.into_inner().unwrap_or_else(|e| e.into_inner());
         conn.close().map_err(|(_, e)| Error::Sqlite(e))
     }

@@ -70,6 +70,7 @@ CREATE TABLE IF NOT EXISTS config_sets (
 
 CREATE INDEX IF NOT EXISTS idx_config_sets_app_id ON config_sets (app_id);
 CREATE UNIQUE INDEX IF NOT EXISTS config_sets_app_id_name_unique ON config_sets (app_id, name);
+CREATE INDEX IF NOT EXISTS idx_config_sets_shared_set_id ON config_sets (shared_set_id);
 
 CREATE TABLE IF NOT EXISTS env_vars (
   id integer PRIMARY KEY AUTOINCREMENT NOT NULL,
