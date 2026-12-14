@@ -226,9 +226,36 @@ async fn bootstrap_loads_lists_and_selects_the_first_workspace(cx: &mut TestAppC
         // "Normalize the URL": nothing open, so the first workspace opens.
         assert_eq!(f.stores.route(cx), Route::workspace(1));
     });
-    // The first load first refreshes shared links (it never runs a script).
+    // The first load refreshes shared links in the background (it never
+    // runs a script).
     let d = f.daemon.lock().unwrap();
-    assert_eq!(d.calls[0].0, "sharedLinks.refresh");
+    assert_eq!(d.count("sharedLinks.refresh"), 1);
+    assert_eq!(d.count("workspaces.list"), 1);
+}
+
+#[gpui::test]
+async fn the_first_connection_does_not_load_twice(cx: &mut TestAppContext) {
+    let f = fixture(cx);
+    f.boot(cx);
+    f.dispatch(cx, vec![LinkEvent::Connected]);
+    assert_eq!(f.lists_loaded(), 1);
+    cx.update(|cx| assert!(f.stores.workspaces.read(cx).connected));
+}
+
+#[gpui::test]
+async fn list_reloads_coalesce(cx: &mut TestAppContext) {
+    let f = fixture(cx);
+    f.boot(cx);
+    let before = f.lists_loaded();
+    cx.update(|cx| {
+        for _ in 0..5 {
+            f.stores.reload_lists(cx);
+        }
+    });
+    cx.run_until_parked();
+    // One in flight, then one for everything asked meanwhile.
+    assert!(f.lists_loaded() - before <= 2);
+    assert!(f.lists_loaded() > before);
 }
 
 #[gpui::test]

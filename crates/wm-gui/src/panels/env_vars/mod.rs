@@ -97,18 +97,16 @@ impl EnvVarsPanel {
         );
         // Another writer changed this app's data: refetch in place.
         let apps = ctx.stores.apps.clone();
-        subs.push(cx.subscribe_in(
-            &apps,
-            window,
-            |this, _, ev: &AppStoreEvent, window, cx| match ev {
-                AppStoreEvent::AppDataChanged { .. } | AppStoreEvent::SharedChanged { .. } => {
+        subs.push(
+            cx.subscribe_in(&apps, window, |this, _, ev: &AppStoreEvent, window, cx| {
+                if this.affected_by(ev, cx) {
                     this.load(true, window, cx);
                     if let Some(b) = &this.shared_script {
                         b.update(cx, |b, cx| b.load(cx));
                     }
                 }
-            },
-        ));
+            }),
+        );
 
         let mut panel = Self {
             ctx,
@@ -132,6 +130,25 @@ impl EnvVarsPanel {
         };
         panel.load(false, window, cx);
         panel
+    }
+
+    /// Whether a store event concerns this panel: writes to the app's
+    /// variables or config sets, or to its own workspace's shared config
+    /// (ids are workspace ids; none means any).
+    fn affected_by(&self, ev: &AppStoreEvent, cx: &gpui::App) -> bool {
+        match ev {
+            AppStoreEvent::AppDataChanged { entity } => {
+                matches!(entity.as_str(), "envVar" | "configSet" | "sharedSet")
+            }
+            AppStoreEvent::SharedChanged { ids } => {
+                let ws = self
+                    .ctx
+                    .app(cx)
+                    .map(|a| a.workspace_id)
+                    .or(self.ctx.workspace_id);
+                ids.is_empty() || ws.is_none_or(|w| ids.contains(&w))
+            }
+        }
     }
 
     /// A silent load swaps the rows without the loading state, which would
@@ -626,9 +643,9 @@ impl Render for EnvVarsPanel {
                                         .icon(IconName::Link2)
                                         .label("Change set")
                                         .tooltip("Link another shared set")
-                                        .on_click(
-                                            cx.listener(|this, _, window, cx| this.link_shared(window, cx)),
-                                        ),
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.link_shared(window, cx)
+                                        })),
                                 )
                                 .child(
                                     Button::new("env-unlink")

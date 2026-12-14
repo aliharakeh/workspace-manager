@@ -159,7 +159,7 @@ impl Git {
         body: &GitWorktreeAddInput,
     ) -> Result<GitWorktreeAddResult> {
         let dir = self.app_project_dir(app_id)?;
-        let path = git_worktree_add(&dir, body.clone())?;
+        let (path, top) = crate::git::git_worktree_add_in(&dir, body.clone())?;
         let mut res = GitWorktreeAddResult {
             path: path.clone(),
             links: Vec::new(),
@@ -170,7 +170,7 @@ impl Git {
         }
         // The worktree exists now, so a link that fails is reported in links
         // instead of failing the add.
-        let linked = worktree_app_dir(&dir, &path)
+        let linked = crate::git::worktree_app_dir_in(&dir, &top, &path)
             .and_then(|(app_dir, root)| self.link_worktree(app_id, &dir, &app_dir, &root));
         self.changed_git(app_id);
         match linked {

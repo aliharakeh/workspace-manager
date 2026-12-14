@@ -77,6 +77,7 @@ impl GitPanel {
 
     pub(super) fn handle_prune(&mut self, cx: &mut Context<Self>) {
         self.pruning = true;
+        self.begin_write();
         cx.notify();
         let api = self.stores().api.clone();
         let app_id = self.app_id();
@@ -84,6 +85,7 @@ impl GitPanel {
             let res = api.git().worktree_prune(app_id).await;
             let _ = this.update(cx, |this, cx| {
                 this.pruning = false;
+                this.end_write(res.is_ok().into(), cx);
                 match res {
                     Ok(r) => {
                         this.output = Some(r.output);
@@ -194,6 +196,7 @@ impl GitPanel {
 
     pub(super) fn handle_checkout(&mut self, b: GitLocalBranch, cx: &mut Context<Self>) {
         self.checking_out = true;
+        self.begin_write();
         cx.notify();
         let api = self.stores().api.clone();
         let app_id = self.app_id();
@@ -201,6 +204,7 @@ impl GitPanel {
             let res = api.git().branch_checkout(app_id, &b.name).await;
             let _ = this.update(cx, |this, cx| {
                 this.checking_out = false;
+                this.end_write(res.is_ok().into(), cx);
                 match res {
                     Ok(_) => {
                         this.stores()
@@ -234,6 +238,7 @@ impl GitPanel {
         cx: &mut Context<Self>,
     ) {
         self.pushing = Some(b.name.clone());
+        self.begin_write();
         cx.notify();
         let api = self.stores().api.clone();
         let app_id = self.app_id();
@@ -241,6 +246,7 @@ impl GitPanel {
             let res = api.git().branch_push(app_id, &b.name, force).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.pushing = None;
+                this.end_write(res.is_ok().into(), cx);
                 match res {
                     Ok(r) => {
                         this.output = Some(r.output);
@@ -293,6 +299,7 @@ impl GitPanel {
         cx: &mut Context<Self>,
     ) {
         self.pulling = Some(b.name.clone());
+        self.begin_write();
         cx.notify();
         let api = self.stores().api.clone();
         let app_id = self.app_id();
@@ -300,6 +307,7 @@ impl GitPanel {
             let res = api.git().branch_pull(app_id, &b.name).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.pulling = None;
+                this.end_write(res.is_ok().into(), cx);
                 match res {
                     Ok(r) => this.pull_finished(&b, r, window, cx),
                     Err(e) => {
@@ -351,6 +359,7 @@ impl GitPanel {
         cx: &mut Context<Self>,
     ) {
         self.removing = true;
+        self.begin_write();
         cx.notify();
         let api = self.stores().api.clone();
         let app_id = self.app_id();
@@ -358,6 +367,7 @@ impl GitPanel {
             let res = api.git().worktree_remove(app_id, &w.path, force).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.removing = false;
+                this.end_write(res.is_ok().into(), cx);
                 match res {
                     Ok(_) => {
                         this.stores().toast_success("Worktree removed", cx);
@@ -386,6 +396,7 @@ impl GitPanel {
         cx: &mut Context<Self>,
     ) {
         self.deleting = true;
+        self.begin_write();
         cx.notify();
         let api = self.stores().api.clone();
         let app_id = self.app_id();
@@ -393,6 +404,7 @@ impl GitPanel {
             let res = api.git().branch_delete(app_id, &b.name, force).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.deleting = false;
+                this.end_write(res.is_ok().into(), cx);
                 match res {
                     Ok(_) => {
                         this.stores()
@@ -436,16 +448,24 @@ impl GitPanel {
             with_branches,
         } = job;
         self.bulk_busy = true;
+        // One write for the whole job: its announcements are absorbed and it
+        // reloads once at the end.
+        self.begin_write();
         cx.notify();
         let api = self.stores().api.clone();
         let app_id = self.app_id();
         let worktree_mode = !worktrees.is_empty();
         cx.spawn_in(window, async move |this, cx| {
             let mut out = model::BulkOutcome::default();
+            // Each successful removal or deletion announces itself once.
+            let mut announced: u32 = 0;
             if worktree_mode {
                 for w in &worktrees {
                     match api.git().worktree_remove(app_id, &w.path, force).await {
-                        Ok(_) => out.ok += 1,
+                        Ok(_) => {
+                            out.ok += 1;
+                            announced += 1;
+                        }
                         Err(e) => {
                             out.failed.push(format!(
                                 "{}: {}",
@@ -455,21 +475,24 @@ impl GitPanel {
                             continue;
                         }
                     }
-                    if with_branches
-                        && !w.branch.is_empty()
-                        && let Err(e) = api.git().branch_delete(app_id, &w.branch, force).await
-                    {
-                        out.failed.push(format!(
-                            "branch {}: {}",
-                            w.branch,
-                            failed_text(&e.message)
-                        ));
+                    if with_branches && !w.branch.is_empty() {
+                        match api.git().branch_delete(app_id, &w.branch, force).await {
+                            Ok(_) => announced += 1,
+                            Err(e) => out.failed.push(format!(
+                                "branch {}: {}",
+                                w.branch,
+                                failed_text(&e.message)
+                            )),
+                        }
                     }
                 }
             } else {
                 for b in &branches {
                     match api.git().branch_delete(app_id, &b.name, force).await {
-                        Ok(_) => out.ok += 1,
+                        Ok(_) => {
+                            out.ok += 1;
+                            announced += 1;
+                        }
                         Err(e) => {
                             out.failed
                                 .push(format!("{}: {}", b.name, failed_text(&e.message)))
@@ -479,6 +502,7 @@ impl GitPanel {
             }
             let noun = if worktree_mode { "worktree" } else { "branch" };
             let _ = this.update_in(cx, |this, window, cx| {
+                this.end_write(announced, cx);
                 if out.ok > 0 {
                     this.stores()
                         .toast_success(model::bulk_deleted_message(out.ok, noun), cx);

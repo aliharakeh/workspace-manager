@@ -48,6 +48,25 @@ pub fn choose_run_config<'a>(configs: &'a [RunConfig], key: Option<&str>) -> Opt
         .or_else(|| configs.first())
 }
 
+/// Whether two statuses say the same thing. `ts` is left out: the daemon
+/// stamps it with the time of every status call, so a poll would otherwise
+/// always look like a change (and redraw).
+pub fn same_status(a: &StatusEvent, b: &StatusEvent) -> bool {
+    if a.ts == b.ts {
+        return a == b;
+    }
+    let mut b = b.clone();
+    b.ts = a.ts;
+    *a == b
+}
+
+/// [`same_status`] over a whole status map.
+pub fn same_statuses(a: &HashMap<i64, StatusEvent>, b: &HashMap<i64, StatusEvent>) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .all(|(k, v)| b.get(k).is_some_and(|w| same_status(v, w)))
+}
+
 pub struct RunnerStore {
     api: Api,
     notices: Entity<Notices>,
@@ -106,12 +125,13 @@ impl RunnerStore {
 
     /// A pushed `runnerEvent` of type `log`.
     pub fn on_log(&mut self, l: LogEvent, cx: &mut Context<Self>) {
-        let Ok(bytes) = B64.decode(l.data.as_bytes()) else {
-            return;
-        };
         self.shown.entry(l.app_id).or_insert(l.command_id);
         let key = (l.app_id, l.command_id);
         if let Some(t) = self.terminals.get(&key) {
+            // Only decode output a pane will show.
+            let Ok(bytes) = B64.decode(l.data.as_bytes()) else {
+                return;
+            };
             t.update(cx, |t, cx| t.apply_chunk(l.offset, &bytes, cx));
         } else if self.selected == Some(l.app_id) {
             // First output of a command we are looking at: create its pane
@@ -160,20 +180,63 @@ impl RunnerStore {
             return;
         }
         let api = self.api.clone();
+        // Events that arrive during the fetch are newer than its answer.
+        let gens = self.status_gen.clone();
         cx.spawn(async move |this, cx| {
+            let fetched = futures::future::join_all(workspace_ids.into_iter().map(|id| {
+                let api = api.clone();
+                async move { api.runner().workspace_status(id).await }
+            }))
+            .await;
             let mut all = Vec::new();
-            for id in workspace_ids {
-                match api.runner().workspace_status(id).await {
+            for r in fetched {
+                match r {
                     Ok(v) => all.extend(v),
                     Err(_) => return,
                 }
             }
             let _ = this.update(cx, |s, cx| {
-                let next: HashMap<i64, StatusEvent> =
+                let mut next: HashMap<i64, StatusEvent> =
                     all.into_iter().map(|st| (st.app_id, st)).collect();
-                if next != s.status {
+                for (app, g) in &s.status_gen {
+                    if gens.get(app) != Some(g) {
+                        match s.status.get(app) {
+                            Some(cur) => next.insert(*app, cur.clone()),
+                            None => next.remove(app),
+                        };
+                    }
+                }
+                // A session the events did not announce: its panes' offsets
+                // are stale.
+                let stale: Vec<i64> = next
+                    .iter()
+                    .filter(|(app, st)| {
+                        s.status
+                            .get(app)
+                            .is_some_and(|old| old.session_id != st.session_id)
+                    })
+                    .map(|(app, _)| *app)
+                    .collect();
+                for app in &stale {
+                    s.terminals.retain(|(a, _), _| a != app);
+                    s.shown.remove(app);
+                }
+                if !same_statuses(&next, &s.status) {
                     s.status = next;
                     cx.notify();
+                }
+                if let Some(app) = s.selected.filter(|a| stale.contains(a)) {
+                    let cmds: Vec<i64> = s.status[&app]
+                        .processes
+                        .iter()
+                        .map(|p| p.command_id)
+                        .collect();
+                    if let Some(first) = cmds.first() {
+                        s.shown.insert(app, *first);
+                    }
+                    for c in cmds {
+                        s.ensure_terminal(app, c, cx);
+                    }
                 }
             });
         })
@@ -190,14 +253,22 @@ impl RunnerStore {
         }
         self.selected = app;
         if let Some(id) = app {
-            self.open_app(id, cx);
+            // Terminals kept from an earlier visit stayed current through the
+            // log events (`on_log` feeds every existing pane), so they are
+            // kept; only missing panes are created and caught up.
+            self.fetch_open_app(id, cx);
         }
     }
 
-    /// Fetches the app's status and rebuilds its terminals from the catch-up
-    /// (also after a reconnect, when chunks may have been missed).
+    /// After a reconnect: chunks may have been missed, so every pane is
+    /// dropped and the open app's are rebuilt from the catch-up.
     pub fn open_app(&mut self, id: i64, cx: &mut Context<Self>) {
-        self.terminals.retain(|(a, _), _| *a != id);
+        self.terminals.clear();
+        self.fetch_open_app(id, cx);
+    }
+
+    /// Fetches the app's status and creates the panes it lacks.
+    fn fetch_open_app(&mut self, id: i64, cx: &mut Context<Self>) {
         let generation = self.status_gen.get(&id).copied().unwrap_or(0);
         let api = self.api.clone();
         cx.spawn(async move |this, cx| {
@@ -208,6 +279,16 @@ impl RunnerStore {
                     return;
                 }
                 let cmds: Vec<i64> = st.processes.iter().map(|p| p.command_id).collect();
+                let other_session = s
+                    .status
+                    .get(&id)
+                    .is_some_and(|old| old.session_id != st.session_id);
+                if other_session {
+                    // Kept panes belong to an older session: their offsets
+                    // do not match the new one.
+                    s.terminals.retain(|(a, _), _| *a != id);
+                    s.shown.remove(&id);
+                }
                 s.status.insert(id, st);
                 if let Some(first) = cmds.first() {
                     s.shown.entry(id).or_insert(*first);
@@ -256,7 +337,12 @@ impl RunnerStore {
         let api = self.api.clone();
         cx.spawn(async move |_this, cx| {
             let out = api.runner().output(app, cmd).await;
-            let bytes = B64.decode(out.data.as_bytes()).unwrap_or_default();
+            // Up to a few MB: decode off the UI thread.
+            let data = out.data;
+            let bytes = cx
+                .background_executor()
+                .spawn(async move { B64.decode(data.as_bytes()).unwrap_or_default() })
+                .await;
             view.update(cx, |t, cx| t.apply_catch_up(&bytes, out.end, cx));
         })
         .detach();
@@ -380,5 +466,30 @@ impl RunnerStore {
             cx.notify();
         });
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn statuses_compare_without_their_timestamp() {
+        let a = StatusEvent {
+            app_id: 1,
+            running: true,
+            ts: 100,
+            ..Default::default()
+        };
+        let mut b = a.clone();
+        b.ts = 200;
+        assert!(same_status(&a, &b));
+        b.running = false;
+        assert!(!same_status(&a, &b));
+        let ma = HashMap::from([(1, a.clone())]);
+        let mut mb = HashMap::from([(1, StatusEvent { ts: 5, ..a.clone() })]);
+        assert!(same_statuses(&ma, &mb));
+        mb.insert(2, a);
+        assert!(!same_statuses(&ma, &mb));
     }
 }

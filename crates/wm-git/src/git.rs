@@ -67,20 +67,54 @@ fn lines(s: &str) -> impl Iterator<Item = &str> {
 /// and branches. It never fails for a folder that is not a repo.
 pub fn git_info(dir: &str) -> Result<GitInfo> {
     let mut info = GitInfo::default();
-    if git(dir, &["rev-parse", "--git-dir"]).is_err() {
+    // One process answers both "is it a repo" and "which worktree is this".
+    let Some(top) = repo_toplevel(dir) else {
         return Ok(info);
-    }
+    };
     info.is_repo = true;
-    let mut wts = git_worktrees(dir)?;
+    // The worktree list and the refs are independent: read them in parallel.
+    let (wts, refs) = std::thread::scope(|s| {
+        let refs = s.spawn(|| {
+            git(
+                dir,
+                &[
+                    "for-each-ref",
+                    &format!("--format={LOCAL_BRANCH_FORMAT}"),
+                    "refs/heads",
+                    "refs/remotes",
+                ],
+            )
+        });
+        let wts = git(dir, &["worktree", "list", "--porcelain"]);
+        let refs = refs
+            .join()
+            .unwrap_or_else(|_| Err(Error::failed("git for-each-ref panicked")));
+        (wts, refs)
+    });
+    let mut wts = mark_worktrees(parse_worktrees(&wts?), &top);
     for w in &mut wts {
         if !w.main && !w.bare {
             w.shared_links = worktree_links_override(&w.path).unwrap_or_default();
         }
     }
-    info.branches = git_branches(dir)?;
-    info.local_branches = git_local_branches(dir, &wts)?;
+    let refs = refs?;
+    info.branches = branches_from_refs(lines(&refs).map(|l| l.split('\t').next().unwrap_or("")));
+    info.local_branches = local_branches_from(&refs, &wts);
     info.worktrees = wts;
     Ok(info)
+}
+
+/// Whether `dir` is in a repo and, if so, the top of its worktree (empty in
+/// a bare repo or inside `.git`): `rev-parse --git-dir --show-toplevel` in
+/// one process, falling back to `--git-dir` alone where there is no
+/// worktree.
+pub(crate) fn repo_toplevel(dir: &str) -> Option<String> {
+    match git_stdout(dir, &["rev-parse", "--git-dir", "--show-toplevel"]) {
+        Ok(out) => Some(lines(&out).nth(1).unwrap_or("").trim().to_string()),
+        Err(_) => git(dir, &["rev-parse", "--git-dir"])
+            .ok()
+            .map(|_| String::new()),
+    }
 }
 
 /// Fetches every remote and prunes deleted remote branches.
@@ -98,12 +132,16 @@ pub fn git_fetch_all(dir: &str) -> Result<String> {
 pub fn git_worktrees(dir: &str) -> Result<Vec<GitWorktree>> {
     let out = git(dir, &["worktree", "list", "--porcelain"])?;
     let top = git(dir, &["rev-parse", "--show-toplevel"]).unwrap_or_default();
-    let mut wts = parse_worktrees(&out);
+    Ok(mark_worktrees(parse_worktrees(&out), &top))
+}
+
+/// Marks the main worktree (the first) and the one at `top` (current).
+fn mark_worktrees(mut wts: Vec<GitWorktree>, top: &str) -> Vec<GitWorktree> {
     for (i, w) in wts.iter_mut().enumerate() {
         w.main = i == 0;
-        w.current = !top.is_empty() && same_path(&w.path, &top);
+        w.current = !top.is_empty() && same_path(&w.path, top);
     }
-    Ok(wts)
+    wts
 }
 
 pub fn parse_worktrees(out: &str) -> Vec<GitWorktree> {
@@ -144,8 +182,14 @@ pub fn git_branches(dir: &str) -> Result<Vec<String>> {
             "refs/remotes",
         ],
     )?;
+    Ok(branches_from_refs(out.split('\n')))
+}
+
+/// Branch names from full ref names: local ones, then remote-tracking ones,
+/// in the given order, without the remote HEAD symrefs.
+fn branches_from_refs<'a>(refs: impl Iterator<Item = &'a str>) -> Vec<String> {
     let mut branches = Vec::new();
-    for r in out.split('\n') {
+    for r in refs {
         let r = r.trim();
         if r.is_empty() || r.ends_with("/HEAD") {
             continue;
@@ -156,19 +200,30 @@ pub fn git_branches(dir: &str) -> Result<Vec<String>> {
             branches.push(b.to_string());
         }
     }
-    Ok(branches)
+    branches
 }
+
+const LOCAL_BRANCH_FORMAT: &str = "%(refname)%09%(objectname:short)%09%(upstream:short)%09%(upstream:track)%09%(contents:subject)%09%(committerdate:unix)";
 
 /// Lists local branches with their upstream state and the worktree (from
 /// `wts`) that has each checked out.
 pub fn git_local_branches(dir: &str, wts: &[GitWorktree]) -> Result<Vec<GitLocalBranch>> {
-    const FORMAT: &str = "%(refname)%09%(objectname:short)%09%(upstream:short)%09%(upstream:track)%09%(contents:subject)%09%(committerdate:unix)";
     let out = git(
         dir,
-        &["for-each-ref", &format!("--format={FORMAT}"), "refs/heads"],
+        &[
+            "for-each-ref",
+            &format!("--format={LOCAL_BRANCH_FORMAT}"),
+            "refs/heads",
+        ],
     )?;
+    Ok(local_branches_from(&out, wts))
+}
+
+/// The local branches among for-each-ref lines in [`LOCAL_BRANCH_FORMAT`]
+/// (other refs are skipped).
+fn local_branches_from(out: &str, wts: &[GitWorktree]) -> Vec<GitLocalBranch> {
     let mut branches = Vec::new();
-    for line in lines(&out) {
+    for line in lines(out) {
         if line.trim().is_empty() {
             continue;
         }
@@ -181,7 +236,7 @@ pub fn git_local_branches(dir: &str, wts: &[GitWorktree]) -> Result<Vec<GitLocal
         }
         branches.push(b);
     }
-    Ok(branches)
+    branches
 }
 
 /// Reads one line of the for-each-ref format used by [`git_local_branches`].
@@ -535,7 +590,18 @@ pub fn resolve_worktree_add(
 /// Creates a worktree. With `new_branch` it creates `branch` from `base` (or
 /// HEAD); otherwise it checks out the existing `branch`. Returns the path.
 pub fn git_worktree_add(dir: &str, input: GitWorktreeAddInput) -> Result<String> {
-    let wts = git_worktrees(dir)?;
+    git_worktree_add_in(dir, input).map(|(path, _)| path)
+}
+
+/// [`git_worktree_add`], also returning the top of the worktree `dir` is in
+/// (empty if unknown), so a caller need not resolve it again.
+pub(crate) fn git_worktree_add_in(
+    dir: &str,
+    input: GitWorktreeAddInput,
+) -> Result<(String, String)> {
+    let out = git(dir, &["worktree", "list", "--porcelain"])?;
+    let top = git(dir, &["rev-parse", "--show-toplevel"]).unwrap_or_default();
+    let wts = mark_worktrees(parse_worktrees(&out), &top);
     let input = resolve_worktree_add(dir, &wts, input)?;
     let mut args: Vec<&str> = vec!["worktree", "add"];
     if input.new_branch {
@@ -555,7 +621,7 @@ pub fn git_worktree_add(dir: &str, input: GitWorktreeAddInput) -> Result<String>
             input.path, e
         )));
     }
-    Ok(input.path)
+    Ok((input.path, top))
 }
 
 /// Returns the worktree at `path`, refusing the main one and the app's own.
@@ -612,7 +678,33 @@ pub fn git_worktree_prune(dir: &str) -> Result<String> {
 /// a subfolder of the repo it is the same subfolder of the worktree. Returns
 /// that folder and the worktree's root.
 pub fn worktree_app_dir(dir: &str, path: &str) -> Result<(String, String)> {
-    let wts = git_worktrees(dir)?;
+    let out = git(dir, &["worktree", "list", "--porcelain"])?;
+    let top = git(dir, &["rev-parse", "--show-toplevel"]);
+    let wts = mark_worktrees(parse_worktrees(&out), top.as_deref().unwrap_or(""));
+    worktree_app_dir_from(dir, wts, top.as_deref().map_err(Clone::clone), path)
+}
+
+/// [`worktree_app_dir`] with the repo's top already known (from
+/// [`git_worktree_add_in`]): only the worktree list is read again.
+pub(crate) fn worktree_app_dir_in(dir: &str, top: &str, path: &str) -> Result<(String, String)> {
+    if top.is_empty() {
+        return worktree_app_dir(dir, path);
+    }
+    let out = git(dir, &["worktree", "list", "--porcelain"])?;
+    worktree_app_dir_from(
+        dir,
+        mark_worktrees(parse_worktrees(&out), top),
+        Ok(top),
+        path,
+    )
+}
+
+fn worktree_app_dir_from(
+    dir: &str,
+    wts: Vec<GitWorktree>,
+    top: Result<&str>,
+    path: &str,
+) -> Result<(String, String)> {
     let Some(w) = wts.iter().find(|w| same_path(&w.path, path)) else {
         return Err(Error::failed(format!("no worktree at {path}")));
     };
@@ -622,10 +714,10 @@ pub fn worktree_app_dir(dir: &str, path: &str) -> Result<(String, String)> {
             w.path
         )));
     }
-    let top = git(dir, &["rev-parse", "--show-toplevel"])?;
+    let top = top?;
     // --show-toplevel resolves symlinks/short names; resolve dir the same way.
     let abs_dir = eval_symlinks(dir);
-    let rel = rel_inside(&top, &abs_dir).unwrap_or_else(|| PathBuf::from("."));
+    let rel = rel_inside(top, &abs_dir).unwrap_or_else(|| PathBuf::from("."));
     let app_dir = clean(&Path::new(&w.path).join(rel));
     if !app_dir.is_dir() {
         return Err(Error::failed(format!(

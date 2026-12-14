@@ -107,6 +107,9 @@ impl WorkspaceStore {
     }
 
     pub fn set_all(&mut self, list: Vec<Workspace>, cx: &mut Context<Self>) {
+        if self.workspaces == list {
+            return;
+        }
         self.workspaces = list;
         cx.notify();
     }

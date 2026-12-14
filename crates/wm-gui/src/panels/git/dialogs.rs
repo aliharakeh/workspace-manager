@@ -681,10 +681,14 @@ impl AddWorktreeView {
             },
         };
         self.saving = true;
+        let _ = self.panel.update(cx, |p, _| p.begin_write());
         cx.notify();
-        let (stores, app_id) = (self.stores.clone(), self.app_id);
+        let (stores, app_id, panel) = (self.stores.clone(), self.app_id, self.panel.clone());
         cx.spawn_in(window, async move |this, cx| {
             let res = stores.api.git().worktree_add(app_id, &input).await;
+            // Through the panel, even if the dialog is gone.
+            let announced = res.is_ok().into();
+            let _ = panel.update(cx, |p, cx| p.end_write(announced, cx));
             let _ = this.update_in(cx, |this, window, cx| {
                 this.saving = false;
                 match res {
@@ -920,8 +924,10 @@ impl BranchNameView {
         }
         let base = input_value(&self.base, cx).trim().to_string();
         self.saving = true;
+        let _ = self.panel.update(cx, |p, _| p.begin_write());
         cx.notify();
         let (stores, app_id, renaming) = (self.stores.clone(), self.app_id, self.renaming.clone());
+        let panel = self.panel.clone();
         cx.spawn_in(window, async move |this, cx| {
             let res = match &renaming {
                 Some(b) => stores
@@ -937,6 +943,9 @@ impl BranchNameView {
                     .await
                     .map(|_| format!("Branch {next} created")),
             };
+            // Through the panel, even if the dialog is gone.
+            let announced = res.is_ok().into();
+            let _ = panel.update(cx, |p, cx| p.end_write(announced, cx));
             let _ = this.update_in(cx, |this, window, cx| {
                 this.saving = false;
                 match res {

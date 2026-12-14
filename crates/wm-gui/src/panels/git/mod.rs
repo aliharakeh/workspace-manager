@@ -81,6 +81,17 @@ pub struct GitPanel {
     date: Entity<DatePickerState>,
     /// Bumped per load, so a slow answer never overwrites a newer one.
     load_seq: u64,
+    /// A load is running; `reload_pending` asks for one more after it.
+    in_flight: bool,
+    reload_pending: bool,
+    /// Git writes of this panel in flight. Their own `git` announcements
+    /// are absorbed: the write reloads once when it ends.
+    own_writes: u32,
+    /// Announcements absorbed while writes ran.
+    absorbed: u32,
+    /// Announcements of finished writes still to come (they may arrive after
+    /// the write's answer), skipped when they do.
+    echoes: u32,
     /// Whether the Git tab of this app was showing at the last route change;
     /// coming back to it reloads everything.
     shown: bool,
@@ -104,14 +115,16 @@ impl GitPanel {
             cx.observe(&stores.nav, |this: &mut Self, _, cx| {
                 let shown = this.is_shown(cx);
                 if shown && !this.shown {
+                    // Changes while hidden were skipped (see `reload`).
+                    this.echoes = 0;
                     this.reload(false, cx);
                 }
                 this.shown = shown;
             }),
             // Another client wrote this app's data: reload it (`dataEpoch`).
             cx.subscribe(&stores.apps, |this, _, ev: &AppStoreEvent, cx| {
-                if matches!(ev, AppStoreEvent::AppDataChanged { .. }) {
-                    this.reload(false, cx);
+                if let AppStoreEvent::AppDataChanged { entity } = ev {
+                    this.on_app_data(entity, cx);
                 }
             }),
             cx.subscribe(&date, |this, _, ev: &DatePickerEvent, cx| {
@@ -144,11 +157,59 @@ impl GitPanel {
             range: DateRange::default(),
             date,
             load_seq: 0,
+            in_flight: false,
+            reload_pending: false,
+            own_writes: 0,
+            absorbed: 0,
+            echoes: 0,
             shown: true,
             _subs: subs,
         };
-        panel.reload(false, cx);
+        panel.start_load(cx);
         panel
+    }
+
+    /// The data this panel shows comes from these entities' writes (git,
+    /// shared paths, config sets, the app's folder).
+    fn affects_panel(entity: &str) -> bool {
+        matches!(entity, "git" | "worktreeLinks" | "configSet" | "app")
+    }
+
+    /// Another writer changed this app's data.
+    fn on_app_data(&mut self, entity: &str, cx: &mut Context<Self>) {
+        if !Self::affects_panel(entity) {
+            return;
+        }
+        if entity == "git" {
+            if self.own_writes > 0 {
+                self.absorbed += 1;
+                return;
+            }
+            if self.echoes > 0 {
+                self.echoes -= 1;
+                return;
+            }
+        }
+        self.reload(false, cx);
+    }
+
+    /// A git write of this panel starts (see [`end_write`](Self::end_write)).
+    pub(super) fn begin_write(&mut self) {
+        self.own_writes += 1;
+    }
+
+    /// A git write ends; `announced` is how many `git` announcements it made
+    /// (one per successful write). A successful caller reloads; announcements
+    /// absorbed beyond the writes' own (another write) reload here.
+    pub(super) fn end_write(&mut self, announced: u32, cx: &mut Context<Self>) {
+        self.own_writes = self.own_writes.saturating_sub(1);
+        let seen = self.absorbed.min(announced);
+        self.absorbed -= seen;
+        self.echoes += announced - seen;
+        if self.own_writes == 0 && self.absorbed > 0 {
+            self.absorbed = 0;
+            self.reload(false, cx);
+        }
     }
 
     /// `gitBackend.Changed`: git writes made in this process reach the stores
@@ -189,15 +250,31 @@ impl GitPanel {
 
     /// Loads git, config sets and shared paths. `show` also raises the
     /// "loading" flag (the Refresh button).
+    ///
+    /// Reloads coalesce: while one runs, any number of requests make one more
+    /// once it ends. A background reload (`show` false) of a hidden panel is
+    /// skipped: showing the tab again reloads.
     fn reload(&mut self, show: bool, cx: &mut Context<Self>) {
+        if show {
+            self.loading = true;
+            cx.notify();
+        } else if !self.is_shown(cx) {
+            return;
+        }
+        if self.in_flight {
+            self.reload_pending = true;
+            return;
+        }
+        self.start_load(cx);
+    }
+
+    /// Starts one load now.
+    fn start_load(&mut self, cx: &mut Context<Self>) {
         let api = self.stores().api.clone();
         let app_id = self.app_id();
         self.load_seq += 1;
         let seq = self.load_seq;
-        if show {
-            self.loading = true;
-            cx.notify();
-        }
+        self.in_flight = true;
         cx.spawn(async move |this, cx| {
             let (git, config_sets) = (api.git(), api.config_sets());
             let (info, sets, links) = futures::join!(
@@ -207,6 +284,13 @@ impl GitPanel {
             );
             let _ = this.update(cx, |this, cx| {
                 if seq != this.load_seq {
+                    return;
+                }
+                this.in_flight = false;
+                if std::mem::take(&mut this.reload_pending) {
+                    // Something changed during the load: its answer may be
+                    // stale, so load again (keeping `loading` up).
+                    this.start_load(cx);
                     return;
                 }
                 this.loading = false;
@@ -300,16 +384,16 @@ impl Render for GitPanel {
                                     .on_click(cx.listener(|this, _, _, cx| this.reload(true, cx))),
                             )
                             .child(
-                        Button::new("git-fetch")
-                            .primary()
-                            .icon(IconName::CloudDownload)
-                            .label(if fetching {
-                                "Fetching…"
-                            } else {
-                                "Fetch all & prune"
-                            })
-                            .disabled(fetching)
-                            .on_click(cx.listener(|this, _, _, cx| this.handle_fetch(cx))),
+                                Button::new("git-fetch")
+                                    .primary()
+                                    .icon(IconName::CloudDownload)
+                                    .label(if fetching {
+                                        "Fetching…"
+                                    } else {
+                                        "Fetch all & prune"
+                                    })
+                                    .disabled(fetching)
+                                    .on_click(cx.listener(|this, _, _, cx| this.handle_fetch(cx))),
                             ),
                     ),
             )

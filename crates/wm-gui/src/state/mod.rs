@@ -19,6 +19,7 @@ mod runner;
 mod settings;
 mod workspaces;
 
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::StreamExt;
@@ -156,6 +157,37 @@ pub struct Stores {
     pub blueprints: Entity<BlueprintBus>,
     pub shell: Entity<ShellBus>,
     pub editors: Entity<EditorStore>,
+    lists: Arc<Mutex<ListLoads>>,
+}
+
+/// Bookkeeping of the list loads: one reload in flight and at most one
+/// pending, and a sequence so an older answer never replaces a newer one.
+#[derive(Default)]
+struct ListLoads {
+    in_flight: bool,
+    pending: bool,
+    /// The sequence number of the last load started.
+    started: u64,
+    /// The sequence number of the last load installed.
+    installed: u64,
+    /// The link dropped at least once: the next `Connected` is a reconnect.
+    had_disconnect: bool,
+}
+
+impl ListLoads {
+    fn next_seq(&mut self) -> u64 {
+        self.started += 1;
+        self.started
+    }
+
+    /// Whether the answer of load `seq` may be installed (and records it).
+    fn accept(&mut self, seq: u64) -> bool {
+        if seq < self.installed {
+            return false;
+        }
+        self.installed = seq;
+        true
+    }
 }
 
 impl Global for Stores {}
@@ -186,6 +218,7 @@ impl Stores {
             blueprints,
             shell,
             editors,
+            lists: Arc::default(),
         };
 
         // The open app drives which terminals the runner keeps.
@@ -257,11 +290,18 @@ impl Stores {
                     });
                     // Events may have been missed while disconnected: reload
                     // the lists (as `reloadAll` does for the web UI) and rebuild
-                    // the open app's terminals.
-                    reload = true;
-                    reopen = true;
+                    // the open app's terminals. The first connection is not a
+                    // reconnect: `bootstrap` loads the lists, unless it
+                    // already failed.
+                    let reconnect = self.lists.lock().unwrap().had_disconnect
+                        || self.workspaces.read(cx).server_error.is_some();
+                    if reconnect {
+                        reload = true;
+                        reopen = true;
+                    }
                 }
                 LinkEvent::Disconnected => {
+                    self.lists.lock().unwrap().had_disconnect = true;
                     self.workspaces.update(cx, |w, cx| {
                         w.connected = false;
                         cx.notify();
@@ -330,13 +370,24 @@ impl Stores {
             w.server_error = None;
             cx.notify();
         });
+        // Picks up variables a shared script added, in the background: it
+        // announces what it adds (`dataChanged`), so the lists need not wait.
+        let api = self.api.clone();
+        cx.spawn(async move |_| {
+            let _ = api.shared_sets().refresh().await;
+        })
+        .detach();
         let stores = self.clone();
+        let seq = self.lists.lock().unwrap().next_seq();
         cx.spawn(async move |cx| {
-            let _ = stores.api.shared_sets().refresh().await;
             let result = stores.fetch_lists().await;
             cx.update(|cx| {
                 match result {
-                    Ok((list, apps)) => stores.install_lists(list, apps, cx),
+                    Ok((list, apps)) => {
+                        if stores.lists.lock().unwrap().accept(seq) {
+                            stores.install_lists(list, apps, cx);
+                        }
+                    }
                     Err(e) => {
                         let message = if e.message.is_empty() {
                             "Failed to load data".to_string()
@@ -372,21 +423,46 @@ impl Stores {
     /// Reloads every workspace and its apps (`reloadLists`): a write by
     /// another client can move an app between workspaces or remove one, so a
     /// reload is the only way to be sure the sidebar is right.
+    ///
+    /// Reloads coalesce: while one is in flight, any number of requests make
+    /// one more reload once it ends.
     pub fn reload_lists(&self, cx: &mut App) {
+        {
+            let mut l = self.lists.lock().unwrap();
+            if l.in_flight {
+                l.pending = true;
+                return;
+            }
+            l.in_flight = true;
+        }
         let stores = self.clone();
         cx.spawn(async move |cx| {
-            let result = stores.fetch_lists().await;
-            cx.update(|cx| match result {
-                Ok((list, apps)) => stores.install_lists(list, apps, cx),
-                Err(e) => {
-                    let msg = if e.message.is_empty() {
-                        "Failed to reload data".to_string()
-                    } else {
-                        e.message
-                    };
-                    stores.notices.update(cx, |n, cx| n.error(msg, cx));
+            loop {
+                let seq = stores.lists.lock().unwrap().next_seq();
+                let result = stores.fetch_lists().await;
+                cx.update(|cx| match result {
+                    Ok((list, apps)) => {
+                        if stores.lists.lock().unwrap().accept(seq) {
+                            stores.install_lists(list, apps, cx);
+                        }
+                    }
+                    Err(e) => {
+                        let msg = if e.message.is_empty() {
+                            "Failed to reload data".to_string()
+                        } else {
+                            e.message
+                        };
+                        stores.notices.update(cx, |n, cx| n.error(msg, cx));
+                    }
+                });
+                let mut l = stores.lists.lock().unwrap();
+                if l.pending {
+                    l.pending = false;
+                } else {
+                    l.in_flight = false;
+                    break;
                 }
-            });
+            }
         })
         .detach();
     }

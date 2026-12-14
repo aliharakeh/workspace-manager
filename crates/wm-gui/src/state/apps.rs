@@ -59,6 +59,9 @@ impl AppStore {
 
     /// Replaces everything (a full reload).
     pub fn set_all(&mut self, all: HashMap<i64, Vec<App>>, cx: &mut Context<Self>) {
+        if self.by_workspace == all {
+            return;
+        }
         self.by_workspace = all;
         cx.notify();
     }
