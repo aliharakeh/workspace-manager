@@ -5,6 +5,9 @@
 //! JSON values whose object keys are sorted, as Go's `map[string]any` encodes
 //! them, so tool output text is identical to the Go server's.
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
 use serde_json::{Map, Value};
 use wm_api::{Error, methods};
 use wm_rpc::{Client, Options, start_daemon};
@@ -12,14 +15,81 @@ use wm_rpc::{Client, Options, start_daemon};
 pub type Args = Map<String, Value>;
 pub type Res<T> = Result<T, Error>;
 
-/// How the server reaches the daemon. Every call dials fresh: the server is
-/// stateless across tool calls and the daemon idles out on its own.
+/// How the server reaches the daemon. The server is stateless across tool
+/// calls: [`DaemonLink::session`] gives each tool call its own connection
+/// (dialed on first use, redialed when the daemon went away) and its own cache
+/// of the workspace, app and config set lists, dropped by any write.
 #[derive(Clone)]
 pub struct DaemonLink {
     opts: Options,
+    session: Arc<Session>,
+}
+
+#[derive(Default)]
+struct Session {
+    client: tokio::sync::Mutex<Option<Client>>,
+    /// (method, params) -> result of the cacheable list reads.
+    cache: Mutex<HashMap<(String, String), Value>>,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        if let Some(c) = self.client.get_mut().take() {
+            c.close();
+        }
+    }
+}
+
+/// Reads whose results are cached for the rest of a tool call.
+fn cacheable(method: &str) -> bool {
+    matches!(
+        method,
+        methods::WORKSPACES_LIST | methods::APPS_LIST | methods::CONFIG_SETS_LIST
+    )
+}
+
+/// Methods that change nothing, so the cache survives them. Anything not
+/// listed counts as a write.
+fn read_only(method: &str) -> bool {
+    let last = method.rsplit('.').next().unwrap_or("");
+    matches!(
+        last,
+        "list"
+            | "get"
+            | "detail"
+            | "status"
+            | "workspaceStatus"
+            | "output"
+            | "compare"
+            | "logo"
+            | "image"
+            | "editors"
+    )
 }
 
 impl DaemonLink {
+    /// A link to the same daemon with a fresh connection and an empty cache,
+    /// for one tool call.
+    pub fn session(&self) -> Self {
+        Self {
+            opts: self.opts.clone(),
+            session: Arc::default(),
+        }
+    }
+
+    /// The session's connection, dialed when missing or closed.
+    async fn client(&self) -> Res<Client> {
+        let mut slot = self.session.client.lock().await;
+        if let Some(c) = slot.as_ref()
+            && !c.conn().is_closed()
+        {
+            return Ok(c.clone());
+        }
+        let c = self.dial().await?;
+        *slot = Some(c.clone());
+        Ok(c)
+    }
+
     /// An `agent` client that starts the daemon on demand; `WM_SOCKET` points
     /// at a specific daemon socket.
     pub fn from_env() -> Self {
@@ -32,12 +102,15 @@ impl DaemonLink {
         if let Some(socket) = std::env::var_os("WM_SOCKET").filter(|v| !v.is_empty()) {
             opts.socket = Some(socket.into());
         }
-        Self { opts }
+        Self::with_options(opts)
     }
 
     /// A link with explicit connection options (tests).
     pub fn with_options(opts: Options) -> Self {
-        Self { opts }
+        Self {
+            opts,
+            session: Arc::default(),
+        }
     }
 
     /// Connects to the daemon, starting it when it is not running.
@@ -48,10 +121,33 @@ impl DaemonLink {
     /// Runs one daemon method and returns the decoded result (`null` for a
     /// method without a result).
     pub async fn call(&self, method: &str, params: Value) -> Res<Value> {
-        let conn = self.dial().await?;
+        let key = cacheable(method).then(|| (method.to_string(), params.to_string()));
+        if let Some(key) = &key
+            && let Some(v) = self.cache().get(key)
+        {
+            return Ok(v.clone());
+        }
+        if !read_only(method) {
+            self.cache().clear();
+        }
+        let conn = self.client().await?;
         let res = conn.call_value(method, &params).await;
-        conn.close();
-        Ok(sorted(res?))
+        if !read_only(method) {
+            // A write may land even when its reply is lost.
+            self.cache().clear();
+        }
+        let res = sorted(res?);
+        if let Some(key) = key {
+            self.cache().insert(key, res.clone());
+        }
+        Ok(res)
+    }
+
+    fn cache(&self) -> std::sync::MutexGuard<'_, HashMap<(String, String), Value>> {
+        self.session
+            .cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
@@ -230,15 +326,23 @@ pub async fn resolve_workspace(link: &DaemonLink, arg: &str) -> Res<IdName> {
 }
 
 pub async fn all_apps(link: &DaemonLink) -> Res<Vec<Value>> {
+    // One request per workspace, all in flight at once on the session's
+    // connection; results keep the workspace order and the first error wins.
+    let mut tasks = tokio::task::JoinSet::new();
+    let workspaces = all_workspaces(link).await?;
+    for (i, w) in workspaces.iter().enumerate() {
+        let link = link.clone();
+        let params = serde_json::json!({"workspaceID": int_of(w, "id")});
+        tasks.spawn(async move { (i, link.call(methods::APPS_LIST, params).await) });
+    }
+    let mut lists: Vec<Option<Res<Value>>> = (0..workspaces.len()).map(|_| None).collect();
+    while let Some(done) = tasks.join_next().await {
+        let (i, res) = done.map_err(|e| Error::failed(e.to_string()))?;
+        lists[i] = Some(res);
+    }
     let mut out = Vec::new();
-    for w in all_workspaces(link).await? {
-        let res = link
-            .call(
-                methods::APPS_LIST,
-                serde_json::json!({"workspaceID": int_of(&w, "id")}),
-            )
-            .await?;
-        out.extend(as_maps(&res));
+    for res in lists.into_iter().flatten() {
+        out.extend(as_maps(&res?));
     }
     Ok(out)
 }

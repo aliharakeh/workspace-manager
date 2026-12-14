@@ -91,13 +91,8 @@ pub fn parse_netstat(stdout: &str) -> Vec<(i64, i64)> {
     out
 }
 
-fn list_listening_processes_win() -> Result<Vec<ListeningProcess>> {
-    let res = run(&["netstat", "-ano", "-p", "TCP"])?;
-    let raw = parse_netstat(&res.stdout);
-    let pids: Vec<i64> = raw.iter().map(|r| r.1).collect();
-    let names = windows_process_names(&pids);
-    let entries = raw
-        .into_iter()
+fn named_entries(raw: Vec<(i64, i64)>, names: &HashMap<i64, String>) -> Vec<ListeningProcess> {
+    raw.into_iter()
         .map(|(port, pid)| ListeningProcess {
             port,
             pid,
@@ -107,8 +102,146 @@ fn list_listening_processes_win() -> Result<Vec<ListeningProcess>> {
                 .cloned()
                 .unwrap_or_else(|| "Unknown".to_string()),
         })
-        .collect();
-    Ok(finalize_entries(entries))
+        .collect()
+}
+
+/// Native listing: IPv4 and IPv6 listeners from `GetExtendedTcpTable`, process
+/// names from one Toolhelp snapshot. A port listening on both families with the
+/// same pid collapses to one entry in `finalize_entries`.
+#[cfg(windows)]
+mod native {
+    use std::collections::{HashMap, HashSet};
+
+    use windows::Win32::Foundation::{CloseHandle, ERROR_INSUFFICIENT_BUFFER, NO_ERROR};
+    use windows::Win32::NetworkManagement::IpHelper::{
+        GetExtendedTcpTable, MIB_TCP6TABLE_OWNER_PID, MIB_TCPTABLE_OWNER_PID,
+        TCP_TABLE_OWNER_PID_LISTENER,
+    };
+    use windows::Win32::Networking::WinSock::{AF_INET, AF_INET6};
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+
+    /// The raw table of one address family; `None` when the call fails.
+    fn table(family: u32) -> Option<Vec<u64>> {
+        let mut size = 0u32;
+        for _ in 0..4 {
+            // u64 storage keeps the table aligned for its u32 fields.
+            let mut buf = vec![0u64; (size as usize).div_ceil(8).max(1)];
+            let mut len = (buf.len() * 8) as u32;
+            // SAFETY: `buf` holds `len` writable bytes.
+            let rc = unsafe {
+                GetExtendedTcpTable(
+                    Some(buf.as_mut_ptr().cast()),
+                    &mut len,
+                    false,
+                    family,
+                    TCP_TABLE_OWNER_PID_LISTENER,
+                    0,
+                )
+            };
+            if rc == NO_ERROR.0 {
+                return Some(buf);
+            }
+            if rc != ERROR_INSUFFICIENT_BUFFER.0 {
+                return None;
+            }
+            size = len + 1024;
+        }
+        None
+    }
+
+    fn port_of(dw: u32) -> i64 {
+        i64::from(u16::from_be(dw as u16))
+    }
+
+    /// (port, pid) of every TCP listener, IPv4 then IPv6.
+    pub fn listeners() -> Option<Vec<(i64, i64)>> {
+        let mut out = Vec::new();
+        let v4 = table(u32::from(AF_INET.0))?;
+        // SAFETY: the API filled a MIB_TCPTABLE_OWNER_PID with dwNumEntries rows.
+        unsafe {
+            let t = &*(v4.as_ptr() as *const MIB_TCPTABLE_OWNER_PID);
+            let rows = std::slice::from_raw_parts(t.table.as_ptr(), t.dwNumEntries as usize);
+            out.extend(
+                rows.iter()
+                    .map(|r| (port_of(r.dwLocalPort), i64::from(r.dwOwningPid))),
+            );
+        }
+        // IPv6 may be unavailable; IPv4 alone is still a valid answer.
+        if let Some(v6) = table(u32::from(AF_INET6.0)) {
+            // SAFETY: as above, for MIB_TCP6TABLE_OWNER_PID.
+            unsafe {
+                let t = &*(v6.as_ptr() as *const MIB_TCP6TABLE_OWNER_PID);
+                let rows = std::slice::from_raw_parts(t.table.as_ptr(), t.dwNumEntries as usize);
+                out.extend(
+                    rows.iter()
+                        .map(|r| (port_of(r.dwLocalPort), i64::from(r.dwOwningPid))),
+                );
+            }
+        }
+        Some(out)
+    }
+
+    /// Image file names (like tasklist's) of the wanted pids.
+    pub fn process_names(wanted: &HashSet<i64>) -> HashMap<i64, String> {
+        let mut names = HashMap::new();
+        if wanted.is_empty() {
+            return names;
+        }
+        // SAFETY: plain Toolhelp calls on a snapshot handle we close.
+        unsafe {
+            let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+                return names;
+            };
+            let mut entry = PROCESSENTRY32W {
+                dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+                ..Default::default()
+            };
+            let mut ok = Process32FirstW(snap, &mut entry).is_ok();
+            while ok {
+                let pid = i64::from(entry.th32ProcessID);
+                if wanted.contains(&pid) {
+                    let len = entry
+                        .szExeFile
+                        .iter()
+                        .position(|&c| c == 0)
+                        .unwrap_or(entry.szExeFile.len());
+                    names.insert(pid, String::from_utf16_lossy(&entry.szExeFile[..len]));
+                }
+                ok = Process32NextW(snap, &mut entry).is_ok();
+            }
+            let _ = CloseHandle(snap);
+        }
+        names
+    }
+}
+
+#[cfg(windows)]
+fn list_listening_processes_win() -> Result<Vec<ListeningProcess>> {
+    match native::listeners() {
+        Some(raw) => {
+            let wanted: HashSet<i64> = raw.iter().map(|r| r.1).collect();
+            let names = native::process_names(&wanted);
+            Ok(finalize_entries(named_entries(raw, &names)))
+        }
+        None => list_listening_processes_netstat(),
+    }
+}
+
+#[cfg(not(windows))]
+fn list_listening_processes_win() -> Result<Vec<ListeningProcess>> {
+    list_listening_processes_netstat()
+}
+
+/// Fallback: `netstat` and `tasklist`.
+fn list_listening_processes_netstat() -> Result<Vec<ListeningProcess>> {
+    let res = run(&["netstat", "-ano", "-p", "TCP"])?;
+    let raw = parse_netstat(&res.stdout);
+    let pids: Vec<i64> = raw.iter().map(|r| r.1).collect();
+    let names = windows_process_names(&pids);
+    Ok(finalize_entries(named_entries(raw, &names)))
 }
 
 /// Parses `lsof -nP -iTCP -sTCP:LISTEN` output (header line first).
@@ -301,6 +434,28 @@ mod tests {
         let out = "State  Recv-Q Send-Q Local Address:Port Peer Address:Port Process\nLISTEN 0      511          0.0.0.0:3000      0.0.0.0:*     users:((\"node\",pid=4242,fd=19))\nLISTEN 0      4096         0.0.0.0:22        0.0.0.0:*\nLISTEN 0      128             [::]:8080         [::]:*     users:((\"python3\",pid=31,fd=3),(\"python3\",pid=32,fd=3))\n";
         let got = finalize_entries(parse_ss(out));
         assert_eq!(got, vec![lp(3000, 4242, "node"), lp(8080, 31, "python3")]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn native_lists_own_listeners() {
+        // Ephemeral ports sit above the user range on Windows: take a user port.
+        let v4 = (41000..41500)
+            .find_map(|p| std::net::TcpListener::bind(("127.0.0.1", p)).ok())
+            .expect("a free user port");
+        let port = i64::from(v4.local_addr().unwrap().port());
+        let pid = i64::from(std::process::id());
+        let v6 = std::net::TcpListener::bind("[::1]:0").ok();
+        let got = list_listening_processes().unwrap();
+        let e = got.iter().find(|e| e.port == port && e.pid == pid);
+        let e = e.expect("own IPv4 listener listed");
+        assert!(e.name.to_ascii_lowercase().ends_with(".exe"), "{}", e.name);
+        let raw = native::listeners().unwrap();
+        assert!(raw.contains(&(port, pid)));
+        if let Some(v6) = v6 {
+            let p6 = i64::from(v6.local_addr().unwrap().port());
+            assert!(raw.contains(&(p6, pid)), "IPv6 listener listed");
+        }
     }
 
     #[test]

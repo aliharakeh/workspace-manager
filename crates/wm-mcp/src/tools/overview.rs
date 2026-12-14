@@ -21,20 +21,36 @@ pub(super) async fn handle(link: DaemonLink, args: Args) -> Res<Output> {
         let r = resolve_workspace(&link, w).await?;
         ws.retain(|cand| int_of(cand, "id") == r.id);
     }
-    let mut entries = Vec::new();
-    for w in ws {
-        let id = int_of(&w, "id");
-        let apps = link
-            .call(methods::APPS_LIST, json!({"workspaceID": id}))
-            .await?;
-        let status = link
-            .call(methods::RUNNER_WORKSPACE_STATUS, json!({"workspaceID": id}))
-            .await?;
-        entries.push(Entry {
-            workspace: w,
-            apps,
-            status,
+    // Every workspace's reads in flight at once; entries keep the workspace
+    // order and the first workspace's error wins, as when read in sequence.
+    let mut tasks = tokio::task::JoinSet::new();
+    let count = ws.len();
+    for (i, w) in ws.into_iter().enumerate() {
+        let link = link.clone();
+        tasks.spawn(async move {
+            let id = int_of(&w, "id");
+            let (apps, status) = tokio::join!(
+                link.call(methods::APPS_LIST, json!({"workspaceID": id})),
+                link.call(methods::RUNNER_WORKSPACE_STATUS, json!({"workspaceID": id})),
+            );
+            let entry = apps.and_then(|apps| {
+                Ok(Entry {
+                    workspace: w,
+                    apps,
+                    status: status?,
+                })
+            });
+            (i, entry)
         });
+    }
+    let mut slots: Vec<Option<Res<Entry>>> = (0..count).map(|_| None).collect();
+    while let Some(done) = tasks.join_next().await {
+        let (i, res) = done.map_err(|e| wm_api::Error::failed(e.to_string()))?;
+        slots[i] = Some(res);
+    }
+    let mut entries = Vec::new();
+    for res in slots.into_iter().flatten() {
+        entries.push(res?);
     }
     let text = serde_json::to_string_pretty(&entries).unwrap_or_default();
     Ok(Output {

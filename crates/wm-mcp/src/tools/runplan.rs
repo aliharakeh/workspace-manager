@@ -194,12 +194,29 @@ pub(super) async fn effective(link: &DaemonLink, args: &Args) -> Res<Value> {
             Value::Object(e)
         })
         .collect();
-    let configs = link
-        .call(
+    let script = |shared: bool, id: i64| async move {
+        link.call(
+            methods::ENV_PROVIDER_GET,
+            json!({"shared": shared, "id": id}),
+        )
+        .await
+        .map(|p| !str_of(&p, "command").is_empty())
+        .unwrap_or(false)
+    };
+    let (configs, app_script, shared_script) = tokio::join!(
+        link.call(
             methods::RUN_CONFIG_LIST,
             json!({"appID": snap.app_id(), "configSetID": snap.set_id()}),
-        )
-        .await?;
+        ),
+        script(false, snap.set_id()),
+        async {
+            match snap.shared_set_id() {
+                Some(id) => script(true, id).await,
+                None => false,
+            }
+        },
+    );
+    let configs = configs?;
     let configs: Vec<Value> = as_maps(&configs)
         .iter()
         .map(|c| {
@@ -212,20 +229,6 @@ pub(super) async fn effective(link: &DaemonLink, args: &Args) -> Res<Value> {
             })
         })
         .collect();
-    let script = |shared: bool, id: i64| async move {
-        link.call(
-            methods::ENV_PROVIDER_GET,
-            json!({"shared": shared, "id": id}),
-        )
-        .await
-        .map(|p| !str_of(&p, "command").is_empty())
-        .unwrap_or(false)
-    };
-    let app_script = script(false, snap.set_id()).await;
-    let shared_script = match snap.shared_set_id() {
-        Some(id) => script(true, id).await,
-        None => false,
-    };
     Ok(json!({
         "app": {"id": snap.app_id(), "name": str_of(&snap.app, "name")},
         "set": {"id": snap.set_id(), "name": snap.set_name(), "sharedSet": snap.set.get("shared_set_name").cloned().unwrap_or(Value::Null)},

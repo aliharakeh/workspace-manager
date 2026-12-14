@@ -20,10 +20,14 @@ pub(super) async fn handle(link: DaemonLink, args: Args) -> Res<Output> {
         "get" => {
             let app = resolve_app(&link, arg_str(&args, "app")).await?;
             let app_id = app_id_of(&app);
-            let app = link.call(methods::APPS_GET, json!({"id": app_id})).await?;
-            let sets = link
-                .call(methods::CONFIG_SETS_LIST, json!({"appID": app_id}))
-                .await?;
+            // The config set list is cached, so resolving the active set
+            // below reuses it.
+            let (app, sets, status) = tokio::join!(
+                link.call(methods::APPS_GET, json!({"id": app_id})),
+                link.call(methods::CONFIG_SETS_LIST, json!({"appID": app_id})),
+                link.call(methods::RUNNER_STATUS, json!({"appID": app_id})),
+            );
+            let (app, sets) = (app?, sets?);
             let mut detail = Value::Null;
             if let Ok(set) = resolve_config_set(&link, &app, "").await {
                 detail = link
@@ -31,9 +35,7 @@ pub(super) async fn handle(link: DaemonLink, args: Args) -> Res<Output> {
                     .await
                     .unwrap_or(Value::Null);
             }
-            let status = link
-                .call(methods::RUNNER_STATUS, json!({"appID": app_id}))
-                .await?;
+            let status = status?;
             out(json!({
                 "app": app, "configSets": sets,
                 "activeConfigSetDetail": detail, "status": status,

@@ -167,7 +167,7 @@ async fn call_tool(link: &DaemonLink, id: Value, params: Option<Value>) -> Respo
         Value::Object(map) => map,
         _ => unreachable!("an object stays an object"),
     };
-    let (text, is_error, structured) = match (tool.handler)(link.clone(), args).await {
+    let (text, is_error, structured) = match (tool.handler)(link.session(), args).await {
         Ok(output) => {
             let structured = tool.structured.then(|| output.value.clone());
             (output.text(), false, structured)
